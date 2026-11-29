@@ -48,6 +48,20 @@ end
 
 local closure_info = setmetatable({}, { __mode = "k" })
 
+-- Reusable records for host -> guest callbacks (table.sort comparators,
+-- metamethods, gsub callbacks). Run_closure allocates trace/S/frames on every
+-- entry; a callback that runs once per element would otherwise allocate them
+-- hundreds of thousands of times.
+local pool_trace, pool_stack, pool_frames, pool_free, pool_cur = {}, {}, {}, {}, {}
+local function pool_get(pool)
+    local n = #pool
+    if n > 0 then local t = pool[n]; pool[n] = nil; return t end
+    return {}
+end
+local function pool_put(pool, t)
+    if #pool < 32 then pool[#pool + 1] = t end
+end
+
 -- Default execution policy. All limits can be overridden per chunk through
 -- the optional third argument to custom_loadstring.
 local DEFAULT_LIMITS = {
@@ -203,6 +217,18 @@ local FOP = {
     -- `k / x` with the constant folded out of the inlined stack.
     DIV_K = 207,
     DIV_K_MUL_ADD_SETLOCAL_FORLOOP = 208,
+    -- `s = (s + i * c) % k`: dest, src, kmod, kmul.
+    ASSIGN_MOD_ADD_MUL_RK = 209,
+    -- `dest = src * src + k`.
+    SETLOCAL_MUL_ADD_K = 210,
+    -- `dest = dest + num / (k + den)`: dest, num, den, kadd.
+    ASSIGN_ADD_DIV_KPLUS = 211,
+    -- Concatenate A stack values at once (A >= 3).
+    CONCAT_N = 212,
+    -- `t[#t + 1] = <stack value>`.
+    APPEND = 213,
+    -- `t[k] = t[k] +/- a * b`: t, k, a, b, kind.
+    SETINDEX_ADD_MUL_RRR = 214,
 
 }
 
@@ -703,7 +729,12 @@ end
 -- `_G`: the linear source is an input to the generator, not a runtime module.
 
 run_closure = function(fn, trace, ...)
-    trace = trace or {}
+    local pooled = trace == nil
+    if pooled then
+        trace = pool_get(pool_trace)
+    else
+        trace = trace or {}
+    end
     active_trace = trace
     local CELL, NOP = 8, 50
 
@@ -713,18 +744,30 @@ run_closure = function(fn, trace, ...)
     local maxInstructions = limits.maxInstructions
     local instructionBudget = maxInstructions
     if instructionBudget == math.huge then instructionBudget = nil end
-    local args = pack(...)
-    local nargs = args.n
+    local args
+    local a1, a2, a3, a4, a5, a6, a7, a8
+    local fast_args = pooled and p.numparams <= 8
+    local nargs
+    if fast_args then
+        nargs = select("#", ...)
+        if nargs > 8 then fast_args = false end
+    end
+    if fast_args then
+        a1, a2, a3, a4, a5, a6, a7, a8 = ...
+    else
+        args = pack(...)
+        nargs = args.n
+    end
     if limits.maxArgs and nargs > limits.maxArgs then
         error("too many arguments", 0)
     end
 
-    local S = {}
+    local S = pooled and pool_get(pool_stack) or {}
     local top = 0
-    local frames = {}
+    local frames = pooled and pool_get(pool_frames) or {}
     local fi = 1
-    local free_frames = {}
-    local free_frame_count = 0
+    local free_frames = pooled and pool_get(pool_free) or {}
+    local free_frame_count = pooled and #free_frames or 0
 
     local base = 1
     local maxreg = p.maxreg
@@ -734,14 +777,28 @@ run_closure = function(fn, trace, ...)
         local nv = nargs - p.numparams
         if nv > 0 then
             va = { n = nv }
-            for i = 1, nv do
-                va[i] = args[p.numparams + i]
+            if fast_args then
+                for i = 1, nv do va[i] = select(p.numparams + i, ...) end
+            else
+                for i = 1, nv do va[i] = args[p.numparams + i] end
             end
         end
     end
 
-    for i = 1, p.numparams do
-        S[i] = args[i]
+    if fast_args then
+        local np = p.numparams
+        if np >= 1 then S[1] = a1 end
+        if np >= 2 then S[2] = a2 end
+        if np >= 3 then S[3] = a3 end
+        if np >= 4 then S[4] = a4 end
+        if np >= 5 then S[5] = a5 end
+        if np >= 6 then S[6] = a6 end
+        if np >= 7 then S[7] = a7 end
+        if np >= 8 then S[8] = a8 end
+    else
+        for i = 1, p.numparams do
+            S[i] = args[i]
+        end
     end
     for i = p.numparams + 1, maxreg do
         S[i] = nil
@@ -756,11 +813,26 @@ run_closure = function(fn, trace, ...)
         cenv = getfenv(fn)
     end
 
-    local cur = {
-        p = p, ups = info, base = base, pc = 1,
-        ret_sp = 0, wanted = -1, va = va, env = cenv, cl = fn,
-        line = nil,
-    }
+    local cur
+    if pooled then
+        cur = pool_get(pool_cur)
+        cur.p = p
+        cur.ups = info
+        cur.base = base
+        cur.pc = 1
+        cur.ret_sp = 0
+        cur.wanted = -1
+        cur.va = va
+        cur.env = cenv
+        cur.cl = fn
+        cur.line = nil
+    else
+        cur = {
+            p = p, ups = info, base = base, pc = 1,
+            ret_sp = 0, wanted = -1, va = va, env = cenv, cl = fn,
+            line = nil,
+        }
+    end
     frames[1] = cur
     trace.p = p
     trace.cur = cur
@@ -2409,7 +2481,7 @@ run_closure = function(fn, trace, ...)
                                             S[base + C[pc + 2] - 1] = idx
                                             local body = C[pc + 3]
                                             local t = S[base + C[body + 1] - 1]
-                                            t[idx] = true
+                                            t[idx] = C[body + 17] == 1
                                             -- The body is fused into this instruction: stay here so
                                             -- the next dispatch performs the next iteration.
                                         else
@@ -2635,6 +2707,67 @@ run_closure = function(fn, trace, ...)
                                         else
                                             pc = pc + 20
                                         end
+                                    elseif op == 209 then
+                                        local a = base + C[pc + 1] - 1
+                                        local b = base + C[pc + 2] - 1
+                                        S[a] = (S[a] + S[b] * K[C[pc + 4]]) % K[C[pc + 3]]
+                                        pc = pc + 32
+                                    elseif op == 210 then
+                                        local d = base + C[pc + 1] - 1
+                                        local s = base + C[pc + 2] - 1
+                                        local v = S[s]
+                                        S[d] = v * v + K[C[pc + 3]]
+                                        pc = pc + 24
+                                    elseif op == 211 then
+                                        local d = base + C[pc + 1] - 1
+                                        local n = base + C[pc + 2] - 1
+                                        local den = base + C[pc + 3] - 1
+                                        S[d] = S[d] + S[n] / (K[C[pc + 4]] + S[den])
+                                        pc = pc + 32
+                                    elseif op == 212 then
+                                        local n = C[pc + 1]
+                                        local start = top - n + 1
+                                        local all = true
+                                        for i = start, top do
+                                            local tv = type(S[i])
+                                            if tv ~= "string" and tv ~= "number" then
+                                                all = false
+                                                break
+                                            end
+                                        end
+                                        if all then
+                                            local v = tconcat(S, "", start, top)
+                                            S[start] = v
+                                            top = start
+                                        else
+                                            local i = top
+                                            while i > start do
+                                                local b = S[i]
+                                                local a = S[i - 1]
+                                                S[i - 1] = a .. b
+                                                i = i - 1
+                                            end
+                                            top = start
+                                        end
+                                        pc = pc + 4
+                                    elseif op == 213 then
+                                        local t = S[base + C[pc + 1] - 1]
+                                        local v = S[top]
+                                        S[top] = nil
+                                        top = top - 1
+                                        t[#t + 1] = v
+                                        pc = pc + 4
+                                    elseif op == 214 then
+                                        local t = S[base + C[pc + 1] - 1]
+                                        local k = S[base + C[pc + 2] - 1]
+                                        local a = S[base + C[pc + 3] - 1]
+                                        local b = S[base + C[pc + 4] - 1]
+                                        if C[pc + 5] == 13 then
+                                            t[k] = t[k] + a * b
+                                        else
+                                            t[k] = t[k] - a * b
+                                        end
+                                        pc = pc + 48
                                     else
                                         error("bad fused bytecode", 0)
                                     end
@@ -3258,6 +3391,13 @@ run_closure = function(fn, trace, ...)
                             fi = fi - 1
                             if fi == 0 then
                                 active_trace = nil
+                                if pooled then
+                                    pool_put(pool_frames, frames)
+                                    pool_put(pool_free, free_frames)
+                                    pool_put(pool_trace, trace)
+                                    pool_put(pool_stack, S)
+                                    pool_put(pool_cur, cur)
+                                end
                                 if top == 0 then
                                     return
                                 end
@@ -3917,6 +4057,7 @@ local function custom_loadstring(source, env, opts)
                 isvararg = isvararg, numparams = numparams,
                 loop_depth = 0, loop_breaks = {},
                 has_inline = false,
+                has_tfor = false,
                 inline_sites = {},
             }
         end
@@ -4163,6 +4304,61 @@ local function custom_loadstring(source, env, opts)
         -- Post-compile peephole optimizer: fuses frequent instruction
         -- sequences into superinstructions without shifting code.
         -- ========================================================
+        -- Remove dead `NOP` placeholders (uncaptured locals) before the
+        -- peephole pass. At this point every instruction is exactly four
+        -- numbers, so jump targets can be remapped safely. The optimizer runs
+        -- afterwards and still sees fixed 4-number instructions.
+        local function compact_nops(fc)
+            local co = fc.code
+            local n = fc.ncode
+            local newpos = {}
+            local out = {}
+            local w = 1
+            for pc = 1, n, 4 do
+                newpos[pc] = w
+                if co[pc] ~= NOP then
+                    out[w] = co[pc]
+                    out[w + 1] = co[pc + 1]
+                    out[w + 2] = co[pc + 2]
+                    out[w + 3] = co[pc + 3]
+                    w = w + 4
+                end
+            end
+            if w - 1 == n then
+                return
+            end
+            -- A removed NOP maps to the next kept instruction.
+            local function remap(old)
+                return newpos[old] or w
+            end
+            for pc = 1, w - 1, 4 do
+                local op = out[pc]
+                if op == JMP or op == JMPF or op == TESTF or
+                   op == TESTT or op == JMPNIL then
+                    out[pc + 1] = remap(out[pc + 1])
+                elseif op == FORPREP or op == FORLOOP then
+                    out[pc + 2] = remap(out[pc + 2])
+                end
+            end
+            local newlines = {}
+            for pc = 1, n, 4 do
+                local np = newpos[pc]
+                if np and co[pc] ~= NOP then
+                    newlines[np] = fc.lines[pc]
+                end
+            end
+            if fc.inline_sites then
+                for i = 1, #fc.inline_sites do
+                    local site = fc.inline_sites[i]
+                    site.start = remap(site.start)
+                    site.finish = remap(site.finish)
+                end
+            end
+            fc.code = out
+            fc.lines = newlines
+            fc.ncode = w - 1
+        end
+
         local function optimize_code(co, n)
             local targets = {}
             local dead = {}
@@ -4264,6 +4460,57 @@ local function custom_loadstring(source, env, opts)
             end
 
             local function try_stmt(pos)
+                -- t[k] = t[k] +/- a * b  ->  one fused store
+                if pos + 44 <= n and
+                   co[pos] == GETLOCAL and
+                   co[pos + 4] == GETLOCAL and
+                   co[pos + 8] == SETLOCAL and
+                   co[pos + 12] == SETLOCAL and
+                   co[pos + 16] == GETLOCAL and co[pos + 17] == co[pos + 1] and
+                   co[pos + 20] == GETLOCAL and co[pos + 21] == co[pos + 5] and
+                   co[pos + 24] == INDEX and
+                   co[pos + 28] == GETLOCAL and
+                   co[pos + 32] == GETLOCAL and
+                   co[pos + 36] == MUL and
+                   (co[pos + 40] == ADD or co[pos + 40] == SUB) and
+                   co[pos + 44] == SETINDEX and
+                   co[pos + 45] == co[pos + 13] and
+                   co[pos + 46] == co[pos + 9] and
+                   can(pos, 12) then
+                    put(pos, FOP.SETINDEX_ADD_MUL_RRR,
+                        co[pos + 1], co[pos + 5], co[pos + 29], 12)
+                    co[pos + 4] = co[pos + 33]
+                    co[pos + 5] = co[pos + 40]
+                    return pos + 48
+                end
+
+                -- dest = dest + num / (k + den)  ->  one fused op
+                if pos + 28 <= n and co[pos] == GETLOCAL and
+                   co[pos + 4] == GETLOCAL and
+                   co[pos + 8] == LOADK and
+                   co[pos + 12] == GETLOCAL and
+                   co[pos + 16] == ADD and
+                   co[pos + 20] == DIV and
+                   co[pos + 24] == ADD and
+                   co[pos + 28] == SETLOCAL and co[pos + 29] == co[pos + 1] and
+                   can(pos, 8) then
+                    put(pos, FOP.ASSIGN_ADD_DIV_KPLUS, co[pos + 1], co[pos + 5], co[pos + 13], 8)
+                    co[pos + 4] = co[pos + 9]
+                    return pos + 32
+                end
+
+                -- local y = x * x + k  ->  one fused store
+                if pos + 20 <= n and co[pos] == GETLOCAL and
+                   co[pos + 4] == GETLOCAL and co[pos + 1] == co[pos + 5] and
+                   co[pos + 8] == MUL and
+                   co[pos + 12] == LOADK and
+                   co[pos + 16] == ADD and
+                   co[pos + 20] == SETLOCAL and
+                   can(pos, 6) then
+                    put(pos, FOP.SETLOCAL_MUL_ADD_K, co[pos + 21], co[pos + 1], co[pos + 13], 6)
+                    return pos + 24
+                end
+
                 -- t[i % k] = v
                 if co[pos] == GETLOCAL and co[pos + 4] == GETLOCAL and
                    co[pos + 8] == LOADK and co[pos + 12] == MOD and
@@ -4368,6 +4615,21 @@ local function custom_loadstring(source, env, opts)
                    can(pos, 4) then
                     put(pos, FOP.SWAP, co[pos + 1], co[pos + 5], 0, 4)
                     return pos + 16
+                end
+
+                -- s = (s + i * c) % k  ->  one fused op
+                if pos + 28 <= n and co[pos] == GETLOCAL and
+                   co[pos + 4] == GETLOCAL and
+                   co[pos + 8] == LOADK and
+                   co[pos + 12] == MUL and
+                   co[pos + 16] == ADD and
+                   co[pos + 20] == LOADK and
+                   co[pos + 24] == MOD and
+                   co[pos + 28] == SETLOCAL and co[pos + 29] == co[pos + 1] and
+                   can(pos, 8) then
+                    put(pos, FOP.ASSIGN_MOD_ADD_MUL_RK, co[pos + 1], co[pos + 5], co[pos + 21], 8)
+                    co[pos + 4] = co[pos + 9]
+                    return pos + 32
                 end
 
                 -- s = (s + i) % k  ->  one fused op
@@ -4899,10 +5161,12 @@ local function custom_loadstring(source, env, opts)
                     if body >= 1 and body <= n and
                        body + 12 <= n and not dead[body] then
                         local mop = co[body]
-                        if (mop == FOP.MOVLOCAL_NOP or
+                        if (mop == FOP.MOVLOCAL or
+                            mop == FOP.MOVLOCAL_NOP or
                             mop == FOP.MOVLOCAL_CELL) and
                            co[body + 2] == ctrl then
                             local dest = co[body + 1]
+                            local skip = (mop == FOP.MOVLOCAL) and 8 or 12
                             if mop == FOP.MOVLOCAL_CELL then
                                 co[pc] = FOP.FORLOOP_CELL
                             else
@@ -4910,8 +5174,8 @@ local function custom_loadstring(source, env, opts)
                             end
                             co[pc + 1] = ctrl
                             co[pc + 2] = dest
-                            co[pc + 3] = body + 12
-                            targets[body + 12] = true
+                            co[pc + 3] = body + skip
+                            targets[body + skip] = true
                         end
                     end
                 end
@@ -5339,7 +5603,8 @@ local function custom_loadstring(source, env, opts)
                        dead[body + 8] and
                        not dead[body + 12] and co[body + 12] == SETLOCAL and
                        co[body + 13] == co[body + 21] and
-                       co[body + 16] == LOADBOOL and co[body + 17] == 1 and
+                       co[body + 16] == LOADBOOL and
+                       (co[body + 17] == 0 or co[body + 17] == 1) and
                        not dead[body + 20] and co[body + 20] == SETINDEX and
                        no_targets(body, 6) then
                         co[pc] = FOP.FORLOOP_SETTRUE
@@ -5814,12 +6079,19 @@ local function custom_loadstring(source, env, opts)
 
         local function compile_concat()
             compile_add()
-            if tk == ".." then
+            if tk ~= ".." then return end
+            local count = 1
+            while tk == ".." do
                 advance()
-                compile_concat()
-                emit(CONCAT, 0, 0, 0)
-                clear_multi()
+                compile_add()
+                count = count + 1
             end
+            if count == 2 then
+                emit(CONCAT, 0, 0, 0)
+            else
+                emit(FOP.CONCAT_N, count, 0, 0)
+            end
+            clear_multi()
         end
 
         local function compile_compare()
@@ -6037,6 +6309,9 @@ local function custom_loadstring(source, env, opts)
             parse_block("end")
             expect("end")
             emit(RET, 0, 0, 0)
+            if not child.has_tfor then
+                compact_nops(child)
+            end
             local rawncode = child.ncode
             local rawcode = {}
             for i = 1, rawncode do
@@ -6217,13 +6492,33 @@ local function custom_loadstring(source, env, opts)
                     final_call_pc = nil
                 elseif tk == "[" then
                     advance()
+                    local key_start = fc.ncode + 1
                     compile_expr()
                     expect("]")
                     if tk == "=" or tk == "," then
                         local breg = reserve_reg()
                         local kreg = reserve_reg()
-                        emit(SETLOCAL, kreg, 0, 0)
-                        emit(SETLOCAL, breg, 0, 0)
+                        local code = fc.code
+                        local bpc = key_start - 4
+                        local is_append =
+                            bpc >= 1 and
+                            code[bpc] == GETLOCAL and
+                            code[key_start] == GETLOCAL and
+                            code[bpc + 1] == code[key_start + 1] and
+                            code[key_start + 4] == LEN and
+                            code[key_start + 8] == LOADK and
+                            fc.consts[code[key_start + 9]] == 1 and
+                            code[key_start + 12] == ADD
+                        local key_store = emit(SETLOCAL, kreg, 0, 0)
+                        local base_store = emit(SETLOCAL, breg, 0, 0)
+                        if is_append then
+                            return "target", {
+                                kind = "append", base = breg, key = kreg,
+                                key_start = key_start, key_store = key_store,
+                                base_store = base_store,
+                                base_push = bpc, local_base = code[bpc + 1],
+                            }
+                        end
                         return "target", make_index_target(breg, kreg)
                     end
                     emit(INDEX, 0, 0, 0)
@@ -6265,6 +6560,33 @@ local function custom_loadstring(source, env, opts)
                 emit(SETFIELD, target.base, target.key, 0)
             elseif k == "index" then
                 emit(SETINDEX, target.base, target.key, 0)
+            elseif k == "append" then
+                local code = fc.code
+                local pure = true
+                for p = target.base_store + 4, fc.ncode, 4 do
+                    local op = code[p]
+                    if op == CALLD or op == SETINDEX or op == SETFIELD or
+                       op == SETGLOBAL or op == SETUPVAL or
+                       op == SETLIST or op == SETLISTMULTI then
+                        pure = false
+                        break
+                    end
+                end
+                if pure then
+                    for p = target.key_start, target.key_start + 12, 4 do
+                        code[p] = NOP
+                    end
+                    code[target.key_store] = NOP
+                    if target.local_base then
+                        code[target.base_push] = NOP
+                        code[target.base_store] = NOP
+                        emit(FOP.APPEND, target.local_base, 0, 0)
+                    else
+                        emit(FOP.APPEND, target.base, 0, 0)
+                    end
+                else
+                    emit(SETINDEX, target.base, target.key, 0)
+                end
             else
                 error("bad lvalue", 0)
             end
@@ -6496,6 +6818,9 @@ local function custom_loadstring(source, env, opts)
         end
 
         local function parse_generic_for(names, nnames)
+            -- The TFOR peephole patterns intentionally look for the NOP/CELL
+            -- placeholders, so functions containing a generic for keep them.
+            fc.has_tfor = true
             expect("in")
             local mn, mr = enter_scope()
             local freg = reserve_reg()
@@ -6730,6 +7055,9 @@ local function custom_loadstring(source, env, opts)
             parse_stmt()
         end
         emit(RET, 0, 0, 0)
+        if not fc.has_tfor then
+            compact_nops(fc)
+        end
         optimize_code(fc.code, fc.ncode)
         if fc.ncode > limits.maxCodeSlots then
             error("code exceeds maxCodeSlots", 0)

@@ -5,39 +5,39 @@
 - Samples: 5 (median), warm-up: 2
 - Times: execution in milliseconds, compile in microseconds
 - OS: Windows_NT  Arch: AMD64
-- Date: 2026-11-29 19:35
+- Date: 2026-11-29 20:17
 
 | Workload | Category | Native (Lua 5.4) ms | GoogiVM ms | GoogiVM/Native |
 |---|---|---:|---:|---:|
-| arith_int | integer arithmetic | 18.000 | 709.000 | 39.39x |
-| arith_float | float math | 27.000 | 1462.000 | 54.15x |
-| nbody_lite | float arrays | 11.000 | 421.000 | 38.27x |
-| memory_array | memory load/store | 20.000 | 239.000 | 11.95x |
-| branchy_collatz | branchy control flow | 20.000 | 303.000 | 15.15x |
-| calls_2arg | function calls | 18.000 | 103.000 | 5.72x |
-| calls_method | OOP / methods | 21.000 | 302.000 | 14.38x |
-| recursion_fib | recursion | 2.750 | 131.000 | 47.64x |
-| tail_recursion | tail calls | 17.000 | 719.000 | 42.29x |
-| closures_upvalue | closures / upvalues | 11.000 | 145.000 | 13.18x |
-| table_construct | table constructors | 34.000 | 350.000 | 10.29x |
-| table_hash | hash tables | 26.000 | 75.000 | 2.88x |
-| ipairs_loop | ipairs | 17.000 | 165.000 | 9.71x |
-| pairs_loop | pairs / next | 8.000 | 70.000 | 8.75x |
-| string_concat | string building | 9.000 | 41.000 | 4.56x |
-| string_ops | string library | 11.000 | 38.000 | 3.45x |
-| metatable_add | metatables | 7.000 | 166.000 | 23.71x |
-| varargs | varargs | 40.000 | 1364.000 | 34.10x |
-| sort_comparator | table.sort | 12.000 | 771.000 | 64.25x |
-| sieve | sieve | 7.000 | 195.000 | 27.86x |
-| matmul | matrix multiply | 4.000 | 104.000 | 26.00x |
-| quicksort | recursive sort | 19.000 | 538.000 | 28.32x |
-| json_encode | string serialisation | 6.000 | 36.000 | 6.00x |
-| binary_trees | allocation | 76.000 | 1235.000 | 16.25x |
+| arith_int | integer arithmetic | 17.000 | 334.000 | 19.65x |
+| arith_float | float math | 25.000 | 665.000 | 26.60x |
+| nbody_lite | float arrays | 10.000 | 264.000 | 26.40x |
+| memory_array | memory load/store | 19.000 | 297.000 | 15.63x |
+| branchy_collatz | branchy control flow | 19.000 | 281.000 | 14.79x |
+| calls_2arg | function calls | 17.000 | 156.000 | 9.18x |
+| calls_method | OOP / methods | 18.000 | 276.000 | 15.33x |
+| recursion_fib | recursion | 2.500 | 117.000 | 46.80x |
+| tail_recursion | tail calls | 15.000 | 655.000 | 43.67x |
+| closures_upvalue | closures / upvalues | 10.000 | 123.000 | 12.30x |
+| table_construct | table constructors | 33.000 | 307.000 | 9.30x |
+| table_hash | hash tables | 17.000 | 55.000 | 3.24x |
+| ipairs_loop | ipairs | 15.000 | 151.000 | 10.07x |
+| pairs_loop | pairs / next | 7.000 | 65.000 | 9.29x |
+| string_concat | string building | 8.000 | 36.000 | 4.50x |
+| string_ops | string library | 10.000 | 34.000 | 3.40x |
+| metatable_add | metatables | 6.000 | 75.000 | 12.50x |
+| varargs | varargs | 37.000 | 1176.000 | 31.78x |
+| sort_comparator | table.sort | 11.000 | 310.000 | 28.18x |
+| sieve | sieve | 6.000 | 95.000 | 15.83x |
+| matmul | matrix multiply | 4.000 | 94.000 | 23.50x |
+| quicksort | recursive sort | 18.000 | 479.000 | 26.61x |
+| json_encode | string serialisation | 6.000 | 21.000 | 3.50x |
+| binary_trees | allocation | 79.000 | 1127.000 | 14.27x |
 
 ## Totals
 
-| | | 441.750 ms | 9682.000 ms | |
-| Geometric mean ratio | | | | 16.35x |
+| | | 409.500 ms | 7193.000 ms | |
+| Geometric mean ratio | | | | 13.90x |
 
 ## Compile time
 

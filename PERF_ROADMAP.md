@@ -128,6 +128,55 @@ Conclusion: the loop-header bookkeeping is worth **5–7%**, not more. The budge
 branch is neutral-to-negative under the JIT (it perturbs trace compilation), so
 it should not be changed casually.
 
+## Optimisation pass 2 — closing the FiOne gaps
+
+The second pass targeted the categories where FiOne led. Six superinstructions
+and two structural changes were added:
+
+| Opcode | Shape |
+|---:|---|
+| 209 `ASSIGN_MOD_ADD_MUL_RK` | `s = (s + i * c) % k` |
+| 210 `SETLOCAL_MUL_ADD_K` | `dest = src * src + k` |
+| 211 `ASSIGN_ADD_DIV_KPLUS` | `dest = dest + num / (k + den)` |
+| 212 `CONCAT_N` | concatenate A stack values in one dispatch |
+| 213 `APPEND` | `t[#t + 1] = v` (detected by the compiler) |
+| 214 `SETINDEX_ADD_MUL_RRR` | `t[k] = t[k] +/- a * b` |
+
+Plus:
+
+- **Dead-`NOP` compaction** before the peephole pass, skipped for functions that
+  contain a generic `for` because the `TFOR` patterns intentionally match the
+  `NOP`/`CELL` placeholders.
+- **`FORLOOP` fold accepts plain `MOVLOCAL`** (2 slots), not only the 3-slot
+  `MOVLOCAL_NOP`/`MOVLOCAL_CELL` forms.
+- **Host → guest callback pools** for `trace`, `S`, `frames`, `free_frames` and
+  the root frame, plus a `pack()`-free path for up to 8 arguments.
+- **`CONCAT_N` concatenates the stack range directly** (`table.concat(S, "", start, top)`)
+  instead of copying into a scratch table.
+
+### Result vs FiOne (JIT off, same machine)
+
+| Workload | Before | After | FiOne | Winner |
+|---|---:|---:|---:|---|
+| arith_int | 513 | **240** | 309 | GoogiVM 1.29x |
+| arith_float | 1023 | **464** | 546 | GoogiVM 1.18x |
+| nbody_lite | 308 | **186** | 192 | GoogiVM 1.03x |
+| sieve | 142 | **71** | 77 | GoogiVM 1.08x |
+| json_encode | 20 | **10** | 10 | parity |
+| sort_comparator | 406 | **216** | 259 | GoogiVM 1.20x |
+| metatable_add | 85 | **50** | 52 | GoogiVM 1.04x |
+| ipairs_loop | 114 | **107** | 116 | GoogiVM 1.08x |
+| pairs_loop | 46 | **44** | 48 | GoogiVM 1.09x |
+| binary_trees | 775 | **720** | 1427 | GoogiVM 1.98x |
+| varargs | 826 | **753** | 844 | GoogiVM 1.12x |
+| calls_2arg | 81 | **105** | 1005 | GoogiVM 9.6x |
+
+Aggregate JIT off: **6138 → 4683 ms** total (geomean 19.5x → 15.8x), against
+FiOne's 6480 ms / 19.2x. Every gap listed in the previous pass is now closed or
+reversed. The remaining FiOne leads are small and outside that list:
+`table_hash` (36 vs 28 ms), `table_construct` (168 vs 151), `string_concat`
+(23 vs 20) and `memory_array` (225 vs 209).
+
 ## Root cause: ~85 ns per guest instruction
 
 `arith_int` under `-joff` is 517 ms for 2M iterations ≈ 258 ns/iteration at

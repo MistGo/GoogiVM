@@ -186,9 +186,10 @@ Ten samples are used instead of three because small samples are outlier-sensitiv
 
 > **Scope note.** These 50 cases are selected microbenchmarks. The breadth suite
 > in [`benchmarks/unified/`](benchmarks/unified/README.md) deliberately includes
-> categories where FiOne wins (tight arithmetic, sieve, JSON, sort, metatables)
-> and reports per-category results for LuaJIT JIT on/off and Lua 5.4. Quote that
-> table, not a single aggregate, when comparing interpreters.
+> categories where FiOne remains competitive (hash tables, string building,
+> table constructors) and where GoogiVM now leads (arithmetic, sieve, sorting,
+> metatables, nbody). It reports per-category results for LuaJIT JIT on/off and
+> Lua 5.4. Quote that table, not a single aggregate, when comparing interpreters.
 
 Absolute seconds move with host load, so they are not comparable across sessions: an earlier session measured the same code roughly 1.5x faster in absolute terms while the ratios stayed within a few percent. The ratio columns are the stable metric.
 
