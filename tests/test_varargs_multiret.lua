@@ -66,6 +66,16 @@ return a, b, c
     t:expect("return ...", P(7, 8, 9), t.env, 7, 8, 9)
     t:expect("return select('#', ...)", P(2), t.env, nil, nil)
 
+    -- select() fast path and edge cases.
+    t:compare("local function f(...) return select(-1, ...) end return f(1, 2, 3)")
+    t:compare("local function f(...) return select(-2, ...) end return f(1, 2, 3)")
+    t:compare("local function f(...) return select(4, ...) end return f(1, 2, 3)")
+    t:compare("local function f(...) return select(9, ...) end return f(1, 2, 3)")
+    t:compare("local function f(...) return select('#') end return f(1, 2, 3)")
+    t:compare("local function f(...) local a, b, c = select(2, ...) return a, b, c end return f(1, 2, 3)")
+    t:compare("local function f(...) return select(2, ...), 9 end return f(1, 2, 3)")
+    t:runtime_error("local function f(...) return select(-4, ...) end return f(1, 2, 3)")
+
     -- Non-vararg function cannot use ...
     t:compile_error("local function f() return ... end")
     t:compile_error("local f = function() return ... end")

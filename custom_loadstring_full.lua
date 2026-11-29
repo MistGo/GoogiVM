@@ -2931,23 +2931,33 @@ run_closure = function(fn, trace, ...)
                                 -- arguments down to `base` keeps `top` bounded; otherwise the
                                 -- base creeps upward on every iteration and deep tail
                                 -- recursion eventually trips maxStack.
-                                if tail and fpos ~= base then
-                                    S[base] = f
-                                    for j = 1, nargs do
-                                        S[base + j] = S[fpos + j]
-                                    end
-                                    fpos = base
-                                end
-
                                 local np = cp.numparams
-                                for j = 1, np do
-                                    if j <= nargs then
-                                        S[fpos + j - 1] = S[fpos + j]
+                                local cmax = cp.maxreg
+                                if tail then
+                                    -- Copy parameters straight to their final registers.
+                                    -- S[fpos] held the callee and is dead once cur.cl is set,
+                                    -- so there is no need to move it or copy args twice.
+                                    if fpos ~= base then
+                                        for j = 1, np do
+                                            if j <= nargs then S[base + j - 1] = S[fpos + j]
+                                            else S[base + j - 1] = nil end
+                                        end
+                                        fpos = base
                                     else
-                                        S[fpos + j - 1] = nil
+                                        for j = 1, np do
+                                            if j <= nargs then S[fpos + j - 1] = S[fpos + j]
+                                            else S[fpos + j - 1] = nil end
+                                        end
+                                    end
+                                else
+                                    for j = 1, np do
+                                        if j <= nargs then
+                                            S[fpos + j - 1] = S[fpos + j]
+                                        else
+                                            S[fpos + j - 1] = nil
+                                        end
                                     end
                                 end
-                                local cmax = cp.maxreg
                                 for j = np + 1, cmax do
                                     S[fpos + j - 1] = nil
                                 end
@@ -3094,6 +3104,57 @@ run_closure = function(fn, trace, ...)
                                             S[ret_sp + j] = rs[j]
                                         end
                                         top = ret_sp + nres
+                                    end
+                                elseif f == select and nargs >= 1 then
+                                    -- `select` is variadic and stack-shaped: handling it
+                                    -- here avoids a host call plus unpack() per use.
+                                    local k = S[fpos + 1]
+                                    local nv = nargs - 1
+                                    if k == "#" then
+                                        if nres == 0 then
+                                            top = ret_sp
+                                        else
+                                            S[ret_sp + 1] = nv
+                                            for j = 2, nres do S[ret_sp + j] = nil end
+                                            top = (nres < 0) and (ret_sp + 1) or (ret_sp + nres)
+                                        end
+                                    else
+                                        local idx
+                                        if type(k) == "number" then
+                                            local kk = (k < 0) and math.ceil(k) or math.floor(k)
+                                            if kk < 0 then idx = nv + kk + 1 else idx = kk end
+                                        else
+                                            last_native_fn = f
+                                            error("bad argument #1 to 'select' (number expected, got " ..
+                                                type(k) .. ")", 0)
+                                        end
+                                        if idx < 1 then
+                                            last_native_fn = f
+                                            error("bad argument #1 to 'select' (index out of range)", 0)
+                                        end
+                                        local count = nv - idx + 1
+                                        if count < 0 then count = 0 end
+                                        local first = fpos + 1 + idx
+                                        if nres == 0 then
+                                            top = ret_sp
+                                        elseif nres == 1 then
+                                            if count > 0 then S[ret_sp + 1] = S[first]
+                                            else S[ret_sp + 1] = nil end
+                                            top = ret_sp + 1
+                                        else
+                                            local want = nres
+                                            if nres < 0 then
+                                                want = count
+                                                if limits.maxReturns and want > limits.maxReturns then
+                                                    error("too many return values", 0)
+                                                end
+                                            end
+                                            for j = 1, want do
+                                                if j <= count then S[ret_sp + j] = S[first + j - 1]
+                                                else S[ret_sp + j] = nil end
+                                            end
+                                            top = ret_sp + want
+                                        end
                                     end
                                 else
                                     last_native_fn = f

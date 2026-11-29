@@ -184,6 +184,12 @@ Across 50 diverse microbenchmarks comparing **GoogiVM** against upstream **FiOne
 
 Ten samples are used instead of three because small samples are outlier-sensitive: a single sample disrupted by the OS scheduler or the garbage collector can move a mean by tens of percent. Median, trimmed mean (fastest and slowest sample dropped) and plain mean agree within a few percent on this sample — `6.58x` / `6.41x` / `6.25x` total, `2.78x` / `2.87x` / `2.92x` geometric mean — so the result is stable. Allocation-bound cases still flip between wins and losses across repeated suite runs; the `-joff` game profile below is the stable target.
 
+> **Scope note.** These 50 cases are selected microbenchmarks. The breadth suite
+> in [`benchmarks/unified/`](benchmarks/unified/README.md) deliberately includes
+> categories where FiOne wins (tight arithmetic, sieve, JSON, sort, metatables)
+> and reports per-category results for LuaJIT JIT on/off and Lua 5.4. Quote that
+> table, not a single aggregate, when comparing interpreters.
+
 Absolute seconds move with host load, so they are not comparable across sessions: an earlier session measured the same code roughly 1.5x faster in absolute terms while the ratios stayed within a few percent. The ratio columns are the stable metric.
 
 Per-category median ratios:
@@ -307,8 +313,8 @@ lua run_all_tests.lua
 ```
 
 Expected output:
-- **LuaJIT 2.1.1720049189:** `TOTAL: 18737 checks, 0 failed`
-- **Lua 5.4.6:** `TOTAL: 18713 checks, 0 failed`
+- **LuaJIT 2.1.1720049189:** `TOTAL: 18745 checks, 0 failed`
+- **Lua 5.4.6:** `TOTAL: 18721 checks, 0 failed`
 
 See [`tests/README.md`](tests/README.md) for a description of all 17 test modules.
 
@@ -323,6 +329,8 @@ TECHNICAL.md                 # Internal architecture and opcode reference
 BENCHMARK_50.md              # 50-case benchmark report (GoogiVM vs FiOne)
 BENCHMARK_50.csv             # Per-case medians, bests and repetition counts
 benchmarks/                  # Benchmark harnesses (50-case, real-world, ScrapComputers, median aggregator)
+benchmarks/unified/          # Breadth suite: native vs GoogiVM, JIT on/off, Lua 5.4
+PERF_ROADMAP.md              # Measured weak spots and prioritised optimisation plan
 run_all_tests.lua            # Automated test runner
 tests/                       # 17 test modules + test suite documentation
 AGENTS.md                    # Guidelines and invariants for AI coding agents
