@@ -41,7 +41,7 @@ return function(t)
     -- Syntax errors have line information.
     local bad, msg = t.custom("local x = 1\nif x then\n  local y =\nend", {})
     t:check(bad == nil, "bad source must not compile")
-    t:check(type(msg) == "string" and msg:find("line 4", 1, true) ~= nil,
+    t:check(type(msg) == "string" and msg:find(":4:", 1, true) ~= nil,
         "syntax error should mention line 4: " .. tostring(msg))
 
     -- Compile errors must not execute anything.

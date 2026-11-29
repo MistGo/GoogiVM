@@ -46,7 +46,16 @@ local function pack(...)
     return { n = select("#", ...), ... }
 end
 
-local closure_info = setmetatable({}, { __mode = "k" })
+-- Weak keys AND weak values: a live guest closure keeps its own record alive
+-- through its host upvalue, while the registry must not keep a finalizer
+-- closure's upvalues reachable during a userdata collection cycle (a
+-- weak-key-only table would, and the finalizer would never run).
+local closure_info = setmetatable({}, { __mode = "kv" })
+
+-- The host's own global table. Guest `getfenv(0)` must not expose it, but a
+-- coroutine whose environment was replaced by debug.setfenv(co, t) is allowed
+-- to report that thread-local table.
+local host_globals = getfenv and getfenv(0) or nil
 
 -- Reusable records for host -> guest callbacks (table.sort comparators,
 -- metamethods, gsub callbacks). Run_closure allocates trace/S/frames on every
@@ -199,6 +208,9 @@ local FOP = {
     FORLOOP_SETTRUE = 195,
     -- dest = k * a * b + c (mandelbrot inner loop).
     ASSIGN_MUL3_ADD = 196,
+    -- Nil A registers starting at operand 1. Used to drop dead locals so the
+    -- host GC cannot see them as roots (the register file outlives a scope).
+    CLEARREG = 197,
 
     -- `t[a + k]` and `dest = c + b * a` on the expression stack.
     INDEX_ADD_RK = 198, MUL_ADD_SETLOCAL = 199,
@@ -322,6 +334,44 @@ end
 -- guest or the host can observe.
 local LOCATION_MARK = "\1"
 
+-- PUC's luaO_chunkid: turn a chunk name into the string shown in error
+-- messages. "@file" is a path, "=name" is verbatim, anything else is source
+-- text formatted as [string "first line..."].
+local function chunk_id(name, src)
+    if type(name) == "string" and name ~= "<string>" then
+        local first = str_sub(name, 1, 1)
+        if first == "=" then
+            return str_sub(name, 2)
+        elseif first == "@" then
+            local path = str_sub(name, 2)
+            if #path > 60 then
+                path = "..." .. str_sub(path, #path - 56)
+            end
+            return path
+        end
+        src = name
+    end
+    local text = src or ""
+    if text == "" then
+        return '[string ""]'
+    end
+    local nl = str_find(text, "\n", 1, true)
+    local line = nl and str_sub(text, 1, nl - 1) or text
+    if line == "" then
+        return '[string "..."]'
+    end
+    if nl then
+        if #line > 45 then
+            line = str_sub(line, 1, 45)
+        end
+        return '[string "' .. line .. '..."]'
+    end
+    if #line > 60 then
+        line = str_sub(line, 1, 57) .. "..."
+    end
+    return '[string "' .. line .. '"]'
+end
+
 local function sandbox_message(err)
     if type(err) ~= "string" then
         return err
@@ -417,7 +467,7 @@ local function append_trace(out, trace)
             fl = fl or frame_line(fr)
             if fl then
                 local fp = fr.p
-                local src = fp.sourceName or "<string>"
+                local src = fp.displayName or fp.sourceName or "<string>"
                 local site
                 if i == fi and trace[1] then
                     site = inline_site(fp, trace[1])
@@ -486,10 +536,65 @@ local function format_runtime_error(err, trace, with_trace)
         end
     end
 
-    local out = (p.sourceName or "<string>") .. ":" .. line .. ": " .. msg
+    -- Calling a non-function reports the dispatcher's local `f`. Recover the
+    -- callee's source name from the call site annotation.
+    local bad = str_match(msg, "^attempt to call local 'f' %((.-)%)$")
+    if bad then
+        local cp = trace.cur.p
+        local pc0 = trace[1] or trace.cur.pc
+        local nm = cp.callnames and cp.callnames[pc0]
+        if nm then
+            local nw = (cp.callnamewhat and cp.callnamewhat[pc0]) or "local"
+            msg = "attempt to call " .. nw .. " '" .. nm .. "' (" .. bad .. ")"
+        end
+    end
+
+    -- Indexing a non-table reports the dispatcher's temporary (`t`, `g`, ...).
+    -- Use the base expression name recorded at the FIELD/INDEX/SELF site.
+    local badidx = str_match(msg, "^attempt to index local '[%a_]+' %((.-)%)$")
+    if badidx then
+        local cp = trace.cur.p
+        local pc0 = trace[1] or trace.cur.pc
+        local nm = cp.indexnames and cp.indexnames[pc0]
+        if nm then
+            local nw = (cp.indexwhat and cp.indexwhat[pc0]) or "local"
+            msg = "attempt to index " .. nw .. " '" .. nm .. "' (" .. badidx .. ")"
+        end
+    end
+
+    -- Arithmetic errors name the VM's host temporaries (`a`/`b`, `x`/`y`, or
+    -- the stack slot `?`). Recover the guest operand name from the annotation
+    -- recorded by the compiler: a/x are the left operand, b/y the right one.
+    local arith_local = str_match(msg, "^attempt to perform arithmetic on local '([%a_]+)' %((.-)%)$")
+    local arith_field = str_match(msg, "^attempt to perform arithmetic on field '%?' %((.-)%)$")
+    if arith_local or arith_field then
+        local cp = trace.cur.p
+        local pc0 = trace[1] or trace.cur.pc
+        local an = cp.opnames and cp.opnames[pc0]
+        if an then
+            local ln, lw, rn, rw = an[1], an[2], an[3], an[4]
+            local pick_name, pick_what
+            if arith_local == "b" or arith_local == "y" then
+                pick_name, pick_what = rn, rw
+            else
+                pick_name, pick_what = ln, lw
+                if not pick_name then
+                    pick_name, pick_what = rn, rw
+                end
+            end
+            if pick_name then
+                local val = arith_field or msg:match("%((.-)%)$")
+                msg = "attempt to perform arithmetic on " ..
+                      (pick_what or "local") .. " '" .. pick_name ..
+                      "' (" .. val .. ")"
+            end
+        end
+    end
+
+    local out = (p.displayName or p.sourceName or "<string>") .. ":" .. line .. ": " .. msg
 
     if with_trace ~= false then
-        out = append_trace(out, trace, (p.sourceName or "<string>") .. ":" .. line)
+        out = append_trace(out, trace, (p.displayName or p.sourceName or "<string>") .. ":" .. line)
     end
     return out
 end
@@ -568,7 +673,9 @@ local function protected_call(is_xpcall, target, handler, tr, outer_trace,
 
     if not is_xpcall then
         if target_info then
+            local prev_active = active_trace
             rs = pack(pcall(run_closure, target, tr, unpack(S, fpos + 2, top)))
+            active_trace = prev_active
         else
             last_native_fn = target
             rs = pack(pcall(target, unpack(S, fpos + 2, top)))
@@ -599,9 +706,11 @@ local function protected_call(is_xpcall, target, handler, tr, outer_trace,
     end
 
     if target_info then
+        local prev_active = active_trace
         rs = pack(xpcall(function()
             return run_closure(target, tr, unpack(args, 1, n))
         end, finish))
+        active_trace = prev_active
     else
         last_native_fn = target
         rs = pack(xpcall(function()
@@ -618,7 +727,9 @@ local function make_closure(proto, upvals, fenv, set_native_env)
             return run_closure(closure, nil, ...)
         end
         local trace = {}
+        local prev_active = active_trace
         local result = pack(pcall(run_closure, closure, trace, ...))
+        active_trace = prev_active
         if result[1] then
             return unpack(result, 2, result.n)
         end
@@ -672,6 +783,12 @@ sandbox_getfenv = function(arg, caller_env, frames, fi)
     end
     if type(arg) == "number" then
         if arg == 0 then
+            if getfenv then
+                local tenv = getfenv(0)
+                if host_globals and tenv ~= host_globals then
+                    return tenv
+                end
+            end
             if frames and frames.root_env then
                 return frames.root_env
             end
@@ -700,8 +817,16 @@ sandbox_setfenv = function(target, newenv, frames, fi)
         error("bad argument #2 to 'setfenv' (table expected)", 0)
     end
     if type(target) == "number" then
-        if target <= 0 then
-            error("cannot change environment of thread", 0)
+        if target == 0 then
+            -- Level 0 is the running thread's global environment: chunks
+            -- loaded afterwards (without an explicit env) inherit it.
+            if frames then
+                frames.root_env = newenv
+            end
+            return nil, nil
+        end
+        if target < 0 then
+            error("invalid level", 0)
         end
         local idx = fi - target + 1
         if idx < 1 then
@@ -749,6 +874,7 @@ run_closure = function(fn, trace, ...)
     else
         trace = trace or {}
     end
+    local prev_trace = active_trace
     active_trace = trace
     local CELL, NOP = 8, 50
 
@@ -817,6 +943,9 @@ run_closure = function(fn, trace, ...)
     for i = p.numparams + 1, maxreg do
         S[i] = nil
     end
+    if p.vararg_arg then
+        S[p.vararg_arg] = va or { n = 0 }
+    end
     top = maxreg
     if limits.maxStack and top > limits.maxStack then
         error("stack limit exceeded", 0)
@@ -860,7 +989,6 @@ run_closure = function(fn, trace, ...)
     local U = info
     local e = cenv
     local pc = p.entry or 1
-    local has_jit = type(jit) == "table" and (jit.status == nil or jit.status() == true)
 
     while true do
         if instructionBudget then
@@ -1541,7 +1669,7 @@ run_closure = function(fn, trace, ...)
                                             if mci and not mci[1].isvararg then
                                                 local cp = mci[1]
                                                 if limits.maxCallDepth and fi >= limits.maxCallDepth then
-                                                    error("call depth limit exceeded", 0)
+                                                    error("stack overflow", 0)
                                                 end
                                                 top = top + 1
                                                 S[top] = S[dest]
@@ -2513,6 +2641,13 @@ run_closure = function(fn, trace, ...)
                                         local d = S[base + C[pc + 5] - 1]
                                         S[dest] = K[C[pc + 2]] * b * c + d
                                         pc = pc + 32
+                                    elseif op == 197 then
+                                        local r = base + C[pc + 1] - 1
+                                        local n = C[pc + 2]
+                                        for i = r, r + n - 1 do
+                                            S[i] = nil
+                                        end
+                                        pc = pc + 4
                                     elseif op == 198 then
                                         local t = S[base + C[pc + 1] - 1]
                                         local k = S[base + C[pc + 2] - 1] + K[C[pc + 3]]
@@ -3106,8 +3241,11 @@ run_closure = function(fn, trace, ...)
                             local fpos = S[base + mreg - 1]
                             local f = S[fpos]
                             local nargs = top - fpos
+                            local call_top = top
                             local ret_sp = fpos - 1
                             local fci = closure_info[f]
+                            local cname = p.callnames and p.callnames[pc]
+                            local cwhat = p.callnamewhat and p.callnamewhat[pc]
 
                             if limits.maxArgs and nargs > limits.maxArgs then
                                 error("too many arguments", 0)
@@ -3119,7 +3257,7 @@ run_closure = function(fn, trace, ...)
                             if fci then
                                 if not tail and limits.maxCallDepth and
                                    fi >= limits.maxCallDepth then
-                                    error("call depth limit exceeded", 0)
+                                    error("stack overflow", 0)
                                 end
                                 local cp = fci[1]
                                 local cpups = fci
@@ -3169,6 +3307,9 @@ run_closure = function(fn, trace, ...)
                                 for j = np + 1, cmax do
                                     S[fpos + j - 1] = nil
                                 end
+                                if cp.vararg_arg then
+                                    S[fpos + cp.vararg_arg - 1] = cva or { n = 0 }
+                                end
 
                                 local cenv = fci[2]
                                 if fci[3] and getfenv then
@@ -3189,6 +3330,8 @@ run_closure = function(fn, trace, ...)
                                     cur.env = cenv
                                     cur.cl = f
                                     cur.line = nil
+                                    cur.callname = cname
+                                    cur.callwhat = cwhat
                                     frames[fi] = cur
                                 else
                                     cur.pc = pc + 4
@@ -3213,6 +3356,8 @@ run_closure = function(fn, trace, ...)
                                     frame.env = cenv
                                     frame.cl = f
                                     frame.line = nil
+                                    frame.callname = cname
+                                    frame.callwhat = cwhat
                                     cur = frame
                                     fi = fi + 1
                                     frames[fi] = cur
@@ -3280,7 +3425,7 @@ run_closure = function(fn, trace, ...)
                                     local fl = fr and (idx == fi and p.lines and p.lines[pc] or fr.line)
                                     if fl then
                                         error(LOCATION_MARK ..
-                                            (fr.p.sourceName or "<string>") .. ":" .. fl ..
+                                            (fr.p.displayName or fr.p.sourceName or "<string>") .. ":" .. fl ..
                                             ": " .. msg, 0)
                                     end
                                     error(LOCATION_MARK .. msg, 0)
@@ -3426,6 +3571,13 @@ run_closure = function(fn, trace, ...)
                                     end
                                     top = exprbase + n - 1
                                 end
+                                -- Function and arguments left above the results
+                                -- are dead; clear them so they are not GC roots.
+                                if top < call_top then
+                                    for j = top + 1, call_top do
+                                        S[j] = nil
+                                    end
+                                end
                                 pc = pc + 4
                             end
                             else
@@ -3461,12 +3613,32 @@ run_closure = function(fn, trace, ...)
                             end
                             top = dret + keep
 
+                            -- The callee's register window is dead after the
+                            -- return. Clear it so host GC does not treat the
+                            -- stale slots as roots (weak tables, pooled S).
+                            local clear_to = base + maxreg - 1
+                            for j = top + 1, clear_to do
+                                S[j] = nil
+                            end
+
                             local finished = cur
                             frames[fi] = nil
                             fi = fi - 1
                             if fi == 0 then
-                                active_trace = nil
+                                active_trace = prev_trace
                                 if pooled then
+                                    -- Pooled records must not keep guest
+                                    -- values reachable after the call returns
+                                    -- (a retained upvalue array can hold a
+                                    -- userdata finalizer cycle alive forever).
+                                    cur.p = nil
+                                    cur.ups = nil
+                                    cur.env = nil
+                                    cur.cl = nil
+                                    cur.va = nil
+                                    trace.cur = nil
+                                    trace.frames = nil
+                                    trace.p = nil
                                     pool_put(pool_frames, frames)
                                     pool_put(pool_free, free_frames)
                                     pool_put(pool_trace, trace)
@@ -3480,6 +3652,13 @@ run_closure = function(fn, trace, ...)
                             end
                             if free_frame_count < 64 then
                                 free_frame_count = free_frame_count + 1
+                                finished.p = nil
+                                finished.ups = nil
+                                finished.env = nil
+                                finished.cl = nil
+                                finished.va = nil
+                                finished.callname = nil
+                                finished.callwhat = nil
                                 free_frames[free_frame_count] = finished
                             end
 
@@ -3733,6 +3912,16 @@ local function custom_loadstring(source, env, opts)
         sourceName = opts.sourceName
     end
 
+    local original_source = source
+    -- Runtime locations keep the caller's sourceName verbatim (the documented
+    -- API); "@file" / "=name" prefixes are stripped like luaO_chunkid does.
+    local displayName = sourceName
+    local first_name = str_sub(sourceName, 1, 1)
+    if first_name == "@" or first_name == "=" then
+        displayName = str_sub(sourceName, 2)
+    end
+    local syntaxName = chunk_id(sourceName, original_source)
+
     -- Like luaL_loadfile, ignore a leading `#` line (shebang), keeping the
     -- line numbering intact.
     if str_sub(source, 1, 1) == "#" then
@@ -3752,6 +3941,16 @@ local function custom_loadstring(source, env, opts)
         local tp = 1
         local last_tp = 1
 
+        -- PUC's inclinenumber treats CRLF and LFCR as a single line break.
+        local function newline_len(p)
+            local a = str_sub(source, p, p)
+            local b = str_sub(source, p + 1, p + 1)
+            if (a == "\r" and b == "\n") or (a == "\n" and b == "\r") then
+                return 2
+            end
+            return 1
+        end
+
         local line_starts = { 1 }
         local line_pos = 1
         while line_pos <= len do
@@ -3759,12 +3958,7 @@ local function custom_loadstring(source, env, opts)
             if not nl then
                 break
             end
-            if str_sub(source, nl, nl) == "\r" and
-               str_sub(source, nl + 1, nl + 1) == "\n" then
-                line_pos = nl + 2
-            else
-                line_pos = nl + 1
-            end
+            line_pos = nl + newline_len(nl)
             line_starts[#line_starts + 1] = line_pos
         end
 
@@ -3807,6 +4001,17 @@ local function custom_loadstring(source, env, opts)
             if tk == "eof" then
                 return "<eof>"
             end
+            -- PUC quotes the raw lexeme for strings and numbers ("'aa'",
+            -- "1.000", "[[a]]"), not the decoded value.
+            if tk == "string" or tk == "number" then
+                local raw = str_sub(source, tp, pos - 1)
+                if raw ~= "" then
+                    if #raw > 40 then
+                        raw = str_sub(raw, 1, 37) .. "..."
+                    end
+                    return raw
+                end
+            end
             local s = tostring(tv or tk)
             if #s > 40 then
                 s = str_sub(s, 1, 37) .. "..."
@@ -3815,8 +4020,18 @@ local function custom_loadstring(source, env, opts)
         end
 
         local function fail(msg)
-            error("syntax error at line " .. line_of(tp) ..
-                  " near '" .. near() .. "': " .. msg, 0)
+            error(syntaxName .. ":" .. line_of(tp) .. ": syntax error: " .. msg ..
+                  " near '" .. near() .. "'", 0)
+        end
+
+        -- PUC caps syntactic nesting at LUAI_MAXCCALLS (200) and reports
+        -- "too many syntax levels" instead of overflowing the host stack.
+        local syntax_level = 0
+        local function enter_syntax_level()
+            syntax_level = syntax_level + 1
+            if syntax_level > 200 then
+                fail("chunk has too many syntax levels")
+            end
         end
 
         local function long_open(p)
@@ -3853,12 +4068,7 @@ local function custom_loadstring(source, env, opts)
                             pos = len + 1
                             return
                         end
-                        if str_sub(source, nl, nl) == "\r" and
-                           str_sub(source, nl + 1, nl + 1) == "\n" then
-                            pos = nl + 2
-                        else
-                            pos = nl + 1
-                        end
+                        pos = nl + newline_len(nl)
                     end
                 else
                     return
@@ -3915,16 +4125,9 @@ local function custom_loadstring(source, env, opts)
                 if rep ~= nil then
                     parts[#parts + 1] = rep
                     p = f + 2
-                elseif e == "\n" then
+                elseif e == "\n" or e == "\r" then
                     parts[#parts + 1] = "\n"
-                    p = f + 2
-                elseif e == "\r" then
-                    parts[#parts + 1] = "\n"
-                    if str_sub(source, f + 2, f + 2) == "\n" then
-                        p = f + 3
-                    else
-                        p = f + 2
-                    end
+                    p = f + 1 + newline_len(f + 1)
                 elseif e >= "0" and e <= "9" then
                     local ds = str_match(source, "^%d%d?%d?", f + 1)
                     local n = tonumber(ds)
@@ -3944,6 +4147,15 @@ local function custom_loadstring(source, env, opts)
             end
         end
 
+        local function normalize_newlines(s)
+            if str_find(s, "\r", 1, true) then
+                s = str_gsub(s, "\r\n", "\n")
+                s = str_gsub(s, "\n\r", "\n")
+                s = str_gsub(s, "\r", "\n")
+            end
+            return s
+        end
+
         local function read_long_string()
             local start, eq = long_open(pos)
             local close = str_find(source, "]" .. eq .. "]", start, true)
@@ -3952,11 +4164,9 @@ local function custom_loadstring(source, env, opts)
                 tv = "["
                 fail("unfinished long string")
             end
-            local s = str_sub(source, start, close - 1)
-            if str_sub(s, 1, 2) == "\r\n" then
-                s = str_sub(s, 3)
-            elseif str_sub(s, 1, 1) == "\n" or
-                   str_sub(s, 1, 1) == "\r" then
+            -- Long strings normalize every newline sequence to "\n".
+            local s = normalize_newlines(str_sub(source, start, close - 1))
+            if str_sub(s, 1, 1) == "\n" then
                 s = str_sub(s, 2)
             end
             pos = close + #eq + 2
@@ -3997,17 +4207,16 @@ local function custom_loadstring(source, env, opts)
                 q = str_find(source, "[^%d]", p + 1) or (len + 1)
             else
                 q = str_find(source, "[^%d]", p) or (len + 1)
-                if str_sub(source, q, q) == "." and
-                   str_sub(source, q + 1, q + 1) ~= "." then
+                if str_sub(source, q, q) == "." then
                     q = str_find(source, "[^%d]", q + 1) or (len + 1)
                 end
             end
 
-            if str_sub(source, q, q) == "." and
-               str_sub(source, q + 1, q + 1) == "." then
-                tp = p
-                tv = str_sub(source, p, q + 1)
-                fail("malformed number")
+            -- Lua's numeral reader is greedy: every following dot belongs to
+            -- the numeral, so `4..5` and `4.5.` are malformed numbers rather
+            -- than a number followed by concatenation/dot.
+            while str_sub(source, q, q) == "." do
+                q = str_find(source, "[^%d%.]", q + 1) or (len + 1)
             end
 
             local e = str_sub(source, q, q)
@@ -4025,6 +4234,11 @@ local function custom_loadstring(source, env, opts)
 
             local s = str_sub(source, p, q - 1)
             local n = tonumber(s)
+            if not n and str_find(s, ".", 1, true) then
+                -- The source always uses '.'; tonumber follows the current
+                -- locale, which may expect a comma.
+                n = tonumber((str_gsub(s, "%.", ",")))
+            end
             if not n then
                 tp = p
                 tv = s
@@ -4145,6 +4359,9 @@ local function custom_loadstring(source, env, opts)
                 has_inline = false,
                 has_tfor = false,
                 inline_sites = {},
+                callnames = {}, callnamewhat = {},
+                indexnames = {}, indexwhat = {},
+                opnames = {},
             }
         end
 
@@ -4177,6 +4394,15 @@ local function custom_loadstring(source, env, opts)
                 fc.code[ins + 1] = nres
             else
                 fc.code[ins + 2] = nres
+            end
+        end
+
+        -- Drop registers that went out of scope. The VM keeps its register
+        -- file in one Lua table, so a stale slot would otherwise be a GC root
+        -- (weak tables would keep entries alive past their lexical lifetime).
+        local function emit_clearreg(first, last)
+            if last >= first then
+                emit(FOP.CLEARREG, first, last - first + 1, 0)
             end
         end
 
@@ -4234,6 +4460,10 @@ local function custom_loadstring(source, env, opts)
         end
 
         local function new_local(name)
+            if fc.nlocals >= 200 then
+                fail("function at line " .. (fc.linedefined or 0) ..
+                     " has more than 200 local variables")
+            end
             local d = {
                 name = name,
                 slot = reserve_reg(),
@@ -4290,6 +4520,10 @@ local function custom_loadstring(source, env, opts)
             local old = find_upval(f, name)
             if old then
                 return old
+            end
+            if #f.upvals >= 60 then
+                fail("function at line " .. (f.linedefined or 0) ..
+                     " has more than 60 upvalues")
             end
             local n = #f.upvals + 1
             f.upvals[n] = { name = name, instack = instack, idx = idx }
@@ -4350,6 +4584,7 @@ local function custom_loadstring(source, env, opts)
         end
 
         local function leave_scope(n, r)
+            emit_clearreg(r + 1, fc.maxreg)
             fc.nlocals = n
             fc.nextreg = r
         end
@@ -4440,12 +4675,37 @@ local function custom_loadstring(source, env, opts)
                     site.finish = remap(site.finish)
                 end
             end
+            if fc.callnames then
+                local names, what = {}, {}
+                for old, v in pairs(fc.callnames) do
+                    names[remap(old)] = v
+                end
+                for old, v in pairs(fc.callnamewhat) do
+                    what[remap(old)] = v
+                end
+                fc.callnames = names
+                fc.callnamewhat = what
+                local inames, iwhat = {}, {}
+                for old, v in pairs(fc.indexnames) do
+                    inames[remap(old)] = v
+                end
+                for old, v in pairs(fc.indexwhat) do
+                    iwhat[remap(old)] = v
+                end
+                fc.indexnames = inames
+                fc.indexwhat = iwhat
+                local opn = {}
+                for old, v in pairs(fc.opnames) do
+                    opn[remap(old)] = v
+                end
+                fc.opnames = opn
+            end
             fc.code = out
             fc.lines = newlines
             fc.ncode = w - 1
         end
 
-        local function optimize_code(co, n)
+        local function optimize_code(co, n, owner)
             local targets = {}
             local dead = {}
 
@@ -4498,12 +4758,27 @@ local function custom_loadstring(source, env, opts)
                 end
                 return true
             end
-            local function put(pos, op, a, b, c, len)                co[pos] = op
+            local function put(pos, op, a, b, c, len)
+                co[pos] = op
                 co[pos + 1] = a or 0
                 co[pos + 2] = b or 0
                 co[pos + 3] = c or 0
                 for i = 1, len - 1 do
                     dead[pos + i * 4] = true
+                end
+                -- Keep the operand-name annotation of an arithmetic op that
+                -- was folded into this fused instruction.
+                if owner and owner.opnames then
+                    local on = owner.opnames[pos]
+                    if not on then
+                        for i = 1, len - 1 do
+                            on = owner.opnames[pos + i * 4]
+                            if on then break end
+                        end
+                    end
+                    if on then
+                        owner.opnames[pos] = on
+                    end
                 end
             end
 
@@ -5201,6 +5476,10 @@ local function custom_loadstring(source, env, opts)
                 if co[pos] == GETGLOBAL and co[pos + 4] == FIELD and
                    can(pos, 2) then
                     put(pos, FOP.GETGLOBAL_FIELD, co[pos + 1], co[pos + 5], 0, 2)
+                    if owner and owner.indexnames then
+                        owner.indexnames[pos] = owner.indexnames[pos + 4]
+                        owner.indexwhat[pos] = owner.indexwhat[pos + 4]
+                    end
                     return pos + 8
                 end
 
@@ -5886,12 +6165,17 @@ local function custom_loadstring(source, env, opts)
             end
         end
 
-        local function parse_call_args(offset)
+        local function parse_call_args(offset, callname, callwhat)
             local oldreg = fc.nextreg
             local mreg = reserve_reg()
             emit(MARK, mreg, offset, 0)
 
             if tk == "(" then
+                -- A call cannot start on a new line: `f\n(x)` is an
+                -- assignment/expression followed by a new statement.
+                if line_of(tp) ~= line_of(last_tp) then
+                    fail("ambiguous syntax (function call x new statement)")
+                end
                 advance()
                 if tk ~= ")" then
                     while true do
@@ -5919,42 +6203,67 @@ local function custom_loadstring(source, env, opts)
 
             local callpc = emit(CALLD, mreg, 1, 0)
             if no_tail_call then fc.code[callpc + 3] = 2 end
+            if callname then
+                fc.callnames[callpc] = callname
+                fc.callnamewhat[callpc] = callwhat or ""
+            end
             fc.nextreg = oldreg
             set_multi(callpc)
             return callpc
         end
 
-        local function compile_suffix()
+        local function compile_suffix(name, what)
             while true do
                 if tk == "." then
                     advance()
                     if tk ~= "name" then
                         fail("field name expected")
                     end
+                    local fld = tv
                     local k = addk(tv)
                     advance()
-                    emit(FIELD, k, 0, 0)
+                    local fpc = emit(FIELD, k, 0, 0)
+                    fc.indexnames[fpc] = name
+                    fc.indexwhat[fpc] = what
                     clear_multi()
+                    name, what = fld, "field"
                 elseif tk == "[" then
                     advance()
                     compile_expr()
                     expect("]")
-                    emit(INDEX, 0, 0, 0)
+                    local ipc = emit(INDEX, 0, 0, 0)
+                    fc.indexnames[ipc] = name
+                    fc.indexwhat[ipc] = what
                     clear_multi()
+                    name, what = nil, nil
                 elseif tk == "(" or tk == "{" or tk == "string" then
-                    parse_call_args(0)
+                    parse_call_args(0, name, what)
+                    name, what = nil, nil
                 elseif tk == ":" then
                     advance()
                     if tk ~= "name" then
                         fail("method name expected")
                     end
+                    local m = tv
                     local k = addk(tv)
                     advance()
-                    emit(SELF, k, 0, 0)
-                    parse_call_args(1)
+                    local spc = emit(SELF, k, 0, 0)
+                    fc.indexnames[spc] = name
+                    fc.indexwhat[spc] = what
+                    parse_call_args(1, m, "method")
+                    name, what = nil, nil
                 else
-                    return
+                    return name, what
                 end
+            end
+        end
+
+        -- Remember which source names produced an arithmetic instruction, so
+        -- host errors ("attempt to perform arithmetic on local 'a'") can be
+        -- rewritten to the guest expression name.
+        local function annotate_op(pc, ln, lw, rn, rw)
+            if ln or rn then
+                fc.opnames[pc] = { ln, lw, rn, rw }
             end
         end
 
@@ -5981,7 +6290,9 @@ local function custom_loadstring(source, env, opts)
             local function restore()
                 pos, tk, tv, tp, last_tp = sp, stk, stv, stp, slt
             end
-            if tk ~= "(" then return false end
+            if tk ~= "(" or line_of(tp) ~= line_of(last_tp) then
+                return false
+            end
             advance()
             local args = {}
             if tk ~= ")" then
@@ -6146,12 +6457,16 @@ local function custom_loadstring(source, env, opts)
                 if not fc.isvararg then
                     fail("cannot use '...' outside a vararg function")
                 end
+                -- Lua 5.1's compatibility `arg` local is left nil when the
+                -- function actually uses `...`.
+                fc.uses_vararg = true
                 advance()
                 local p = emit(VARARG, 1, 0, 0)
                 set_multi(p)
             elseif tk == "function" then
+                local defline = line_of(tp)
                 advance()
-                local idx = compile_funcbody(false)
+                local idx = compile_funcbody(false, defline)
                 emit(CLOSURE, idx, 0, 0)
                 clear_multi()
             elseif tk == "{" then
@@ -6161,23 +6476,26 @@ local function custom_loadstring(source, env, opts)
                 local name = tv
                 advance()
                 local kind, ref = resolve_var(name)
+                local what = (kind == "upval") and "upvalue" or kind
                 local p = function_proto(kind, ref)
                 local proto = p and p.simple and p or nil
                 if tk == "(" and proto and try_inline_call(proto) then
-                    compile_suffix()
+                    return compile_suffix(nil, nil)
                 else
                     local save_no_tail = no_tail_call
                     if p and p.has_inline then no_tail_call = true end
                     emit_var_get(kind, ref)
-                    compile_suffix()
+                    local an, aw = compile_suffix(name, what)
                     no_tail_call = save_no_tail
+                    return an, aw
                 end
             elseif tk == "(" then
                 advance()
                 compile_expr()
                 expect(")")
                 clear_multi()
-                compile_suffix()
+                compile_suffix(nil, nil)
+                return nil
             else
                 fail("expression expected")
             end
@@ -6185,84 +6503,119 @@ local function custom_loadstring(source, env, opts)
 
         local compile_unary
 
+        -- Exponentiation is right-associative and recurses outside compile_expr,
+        -- so it gets its own depth counter with the same 200-level cap.
+        local pow_level = 0
         local function compile_pow()
-            compile_primary()
+            local ln, lw = compile_primary()
             if tk == "^" then
+                pow_level = pow_level + 1
+                if pow_level > 200 then
+                    fail("chunk has too many syntax levels")
+                end
                 advance()
-                compile_unary()
-                emit(POW, 0, 0, 0)
+                local rn, rw = compile_unary()
+                local pc = emit(POW, 0, 0, 0)
+                annotate_op(pc, ln, lw, rn, rw)
                 clear_multi()
+                pow_level = pow_level - 1
+                return nil
             end
+            return ln, lw
         end
 
         compile_unary = function()
             if tk == "-" then
                 advance()
-                compile_unary()
-                emit(UNM, 0, 0, 0)
+                local on, ow = compile_unary()
+                local pc = emit(UNM, 0, 0, 0)
+                annotate_op(pc, on, ow, nil, nil)
                 clear_multi()
+                return nil
             elseif tk == "not" then
                 advance()
                 compile_unary()
                 emit(NOT, 0, 0, 0)
                 clear_multi()
+                return nil
             elseif tk == "#" then
                 advance()
                 compile_unary()
                 emit(LEN, 0, 0, 0)
                 clear_multi()
+                return nil
             else
-                compile_pow()
+                return compile_pow()
             end
         end
 
         local function compile_mul()
-            compile_unary()
+            local ln, lw = compile_unary()
             while tk == "*" or tk == "/" or tk == "%" do
                 local op = tk
                 advance()
-                compile_unary()
+                local rn, rw = compile_unary()
+                local pc
                 if op == "*" then
-                    emit(MUL, 0, 0, 0)
+                    pc = emit(MUL, 0, 0, 0)
                 elseif op == "/" then
-                    emit(DIV, 0, 0, 0)
+                    pc = emit(DIV, 0, 0, 0)
                 else
-                    emit(MOD, 0, 0, 0)
+                    pc = emit(MOD, 0, 0, 0)
                 end
+                annotate_op(pc, ln, lw, rn, rw)
                 clear_multi()
+                ln, lw = nil, nil
             end
+            return ln, lw
         end
 
         local function compile_add()
-            compile_mul()
+            local ln, lw = compile_mul()
             while tk == "+" or tk == "-" do
                 local op = tk
                 advance()
-                compile_mul()
+                local rn, rw = compile_mul()
+                local pc
                 if op == "+" then
-                    emit(ADD, 0, 0, 0)
+                    pc = emit(ADD, 0, 0, 0)
                 else
-                    emit(SUB, 0, 0, 0)
+                    pc = emit(SUB, 0, 0, 0)
                 end
+                annotate_op(pc, ln, lw, rn, rw)
                 clear_multi()
+                ln, lw = nil, nil
             end
+            return ln, lw
         end
 
         local function compile_concat()
-            compile_add()
-            if tk ~= ".." then return end
+            local ln, lw = compile_add()
+            if tk ~= ".." then return ln, lw end
             local count = 1
+            local fn, fw = ln, lw
             while tk == ".." do
                 advance()
-                compile_add()
                 count = count + 1
+                if count > 200 then
+                    fail("chunk has too many syntax levels")
+                end
+                local rn, rw = compile_add()
+                if count == 2 then
+                    -- Remember the last right operand for the two-way case.
+                    ln, lw = rn, rw
+                end
             end
+            local pc
             if count == 2 then
-                emit(CONCAT, 0, 0, 0)
+                pc = emit(CONCAT, 0, 0, 0)
+                annotate_op(pc, fn, fw, ln, lw)
             else
-                emit(FOP.CONCAT_N, count, 0, 0)
+                pc = emit(FOP.CONCAT_N, count, 0, 0)
+                annotate_op(pc, fn, fw, nil, nil)
             end
             clear_multi()
+            return nil
         end
 
         local function compile_compare()
@@ -6332,8 +6685,10 @@ local function custom_loadstring(source, env, opts)
         end
 
         compile_expr = function()
+            enter_syntax_level()
             clear_multi()
             compile_or()
+            syntax_level = syntax_level - 1
         end
 
         -- ========================================================
@@ -6425,6 +6780,9 @@ local function custom_loadstring(source, env, opts)
 
             expect("}")
             emit(GETLOCAL, treg, 0, 0)
+            -- The constructor's temporary registers (table, list marker, key)
+            -- are dead now; clear them so a nested table is not kept alive.
+            emit_clearreg(oldreg + 1, fc.maxreg)
             fc.nextreg = oldreg
             clear_multi()
         end
@@ -6432,9 +6790,10 @@ local function custom_loadstring(source, env, opts)
         -- ========================================================
         -- Functions
         -- ========================================================
-        compile_funcbody = function(implicit_self)
+        compile_funcbody = function(implicit_self, defline)
             local parent_fc = fc
             local child = new_fc(parent_fc, false, 0)
+            child.linedefined = defline or line_of(tp)
             fc = child
 
             local params = {}
@@ -6473,12 +6832,27 @@ local function custom_loadstring(source, env, opts)
             expect(")")
             child.isvararg = vararg
 
+            -- Lua 5.1 compatibility: a vararg function gets a hidden `arg`
+            -- local holding the extra arguments, unless the body uses `...`
+            -- (then the local stays nil, shadowing any global `arg`).
+            local vargdesc = nil
+            if vararg then
+                vargdesc = new_local("arg")
+            end
+
             for i = 1, #params do
                 emit_cell(params[i])
             end
+            if vargdesc then
+                emit_cell(vargdesc)
+            end
 
             parse_block("end")
+            child.lastlinedefined = line_of(tp)
             expect("end")
+            if vargdesc and not child.uses_vararg then
+                child.vararg_arg = vargdesc.slot
+            end
             emit(RET, 0, 0, 0)
             if not child.has_tfor then
                 compact_nops(child)
@@ -6488,7 +6862,7 @@ local function custom_loadstring(source, env, opts)
             for i = 1, rawncode do
                 rawcode[i] = child.code[i]
             end
-            optimize_code(child.code, child.ncode)
+            optimize_code(child.code, child.ncode, child)
             if child.ncode > limits.maxCodeSlots then
                 error("code exceeds maxCodeSlots", 0)
             end
@@ -6542,6 +6916,7 @@ local function custom_loadstring(source, env, opts)
                 updesc = child.upvals,
                 numparams = child.numparams,
                 isvararg = child.isvararg,
+                vararg_arg = child.vararg_arg,
                 maxreg = child.maxreg,
                 entry = entry,
                 rawcode = rawcode,
@@ -6551,7 +6926,17 @@ local function custom_loadstring(source, env, opts)
                 inline_sites = child.inline_sites,
                 env = env,
                 sourceName = sourceName,
+                displayName = displayName,
+                shortSrc = syntaxName,
+                linedefined = child.linedefined,
+                lastlinedefined = child.lastlinedefined,
                 name = nil,
+                namewhat = nil,
+                callnames = child.callnames,
+                callnamewhat = child.callnamewhat,
+                indexnames = child.indexnames,
+                indexwhat = child.indexwhat,
+                opnames = child.opnames,
                 protos = all_protos,
                 limits = limits,
             }
@@ -6627,6 +7012,7 @@ local function custom_loadstring(source, env, opts)
 
         local function parse_prefix_stmt()
             local final_call_pc = nil
+            local call_name, call_what = nil, nil
 
             if tk == "name" then
                 local name = tv
@@ -6635,6 +7021,8 @@ local function custom_loadstring(source, env, opts)
                 if tk == "=" or tk == "," then
                     return "target", { kind = kind, ref = ref }
                 end
+                call_name = name
+                call_what = (kind == "upval") and "upvalue" or kind
                 emit_var_get(kind, ref)
             elseif tk == "(" then
                 advance()
@@ -6651,6 +7039,7 @@ local function custom_loadstring(source, env, opts)
                     if tk ~= "name" then
                         fail("field name expected")
                     end
+                    local fld = tv
                     local key = addk(tv)
                     advance()
                     if tk == "=" or tk == "," then
@@ -6658,9 +7047,12 @@ local function custom_loadstring(source, env, opts)
                         emit(SETLOCAL, breg, 0, 0)
                         return "target", make_field_target(breg, key)
                     end
-                    emit(FIELD, key, 0, 0)
+                    local fpc = emit(FIELD, key, 0, 0)
+                    fc.indexnames[fpc] = call_name
+                    fc.indexwhat[fpc] = call_what
                     clear_multi()
                     final_call_pc = nil
+                    call_name, call_what = fld, "field"
                 elseif tk == "[" then
                     advance()
                     local key_start = fc.ncode + 1
@@ -6694,20 +7086,28 @@ local function custom_loadstring(source, env, opts)
                         target.key_store = key_store
                         return "target", target
                     end
-                    emit(INDEX, 0, 0, 0)
+                    local ipc = emit(INDEX, 0, 0, 0)
+                    fc.indexnames[ipc] = call_name
+                    fc.indexwhat[ipc] = call_what
                     clear_multi()
                     final_call_pc = nil
+                    call_name, call_what = nil, nil
                 elseif tk == "(" or tk == "{" or tk == "string" then
-                    final_call_pc = parse_call_args(0)
+                    final_call_pc = parse_call_args(0, call_name, call_what)
+                    call_name, call_what = nil, nil
                 elseif tk == ":" then
                     advance()
                     if tk ~= "name" then
                         fail("method name expected")
                     end
+                    local m = tv
                     local key = addk(tv)
                     advance()
-                    emit(SELF, key, 0, 0)
-                    final_call_pc = parse_call_args(1)
+                    local spc = emit(SELF, key, 0, 0)
+                    fc.indexnames[spc] = call_name
+                    fc.indexwhat[spc] = call_what
+                    final_call_pc = parse_call_args(1, m, "method")
+                    call_name, call_what = nil, nil
                 else
                     break
                 end
@@ -6797,20 +7197,29 @@ local function custom_loadstring(source, env, opts)
         -- ========================================================
         local function is_block_end()
             return tk == "eof" or tk == "end" or tk == "else" or
-                   tk == "elseif" or tk == "until"
+                   tk == "elseif" or tk == "until" or tk == ";"
         end
 
         parse_block = function(stop1, stop2, stop3)
+            enter_syntax_level()
             while tk ~= "eof" and tk ~= stop1 and
                   (not stop2 or tk ~= stop2) and
                   (not stop3 or tk ~= stop3) do
-                parse_stmt()
+                local last = parse_stmt()
+                -- PUC's chunk grammar allows one ';' after a statement and
+                -- stops after return/break.
+                accept(";")
+                if last then
+                    break
+                end
             end
+            syntax_level = syntax_level - 1
         end
 
         local function parse_local()
             advance() -- local
             if tk == "function" then
+                local defline = line_of(tp)
                 advance()
                 if tk ~= "name" then
                     fail("local function name expected")
@@ -6821,8 +7230,9 @@ local function custom_loadstring(source, env, opts)
                 emit(LOADNIL, 1, 0, 0)
                 emit(SETLOCAL, desc.slot, 0, 0)
                 emit_cell(desc)
-                local idx = compile_funcbody(false)
+                local idx = compile_funcbody(false, defline)
                 all_protos[idx].name = fname
+                all_protos[idx].namewhat = "local"
                 emit(CLOSURE, idx, 0, 0)
                 emit_local_set(desc)
                 desc.func_idx = idx
@@ -6866,7 +7276,6 @@ local function custom_loadstring(source, env, opts)
         local function parse_return()
             advance()
             local n, count, multi_pc = compile_exprlist_all()
-            while accept(";") do end
             if not is_block_end() then
                 fail("'end' expected after return")
             end
@@ -6880,6 +7289,7 @@ local function custom_loadstring(source, env, opts)
                 fc.code[multi_pc + 3] = 1
             end
             emit(RET, n, 0, 0)
+            return true
         end
 
         local function parse_break()
@@ -6887,13 +7297,13 @@ local function custom_loadstring(source, env, opts)
             if fc.loop_depth == 0 then
                 fail("break outside loop")
             end
-            while accept(";") do end
             if not is_block_end() then
                 fail("'end' expected after break")
             end
             local j = emit(JMP, 0, 0, 0)
             local br = fc.loop_breaks[fc.loop_depth]
             br[#br + 1] = j
+            return true
         end
 
         local function parse_while()
@@ -7003,7 +7413,12 @@ local function custom_loadstring(source, env, opts)
             for i = 1, nnames do
                 descs[i] = new_local(names[i])
             end
+            -- Runtime failures in the iterator call belong to the line of the
+            -- last expression before `do`, not to `do`/the first statement.
+            local exprpos = last_tp
             expect("do")
+            local saved_tp = last_tp
+            last_tp = exprpos
 
             local start = here()
             local mreg = reserve_reg()
@@ -7023,6 +7438,7 @@ local function custom_loadstring(source, env, opts)
             emit(SETLOCAL, creg, 0, 0)
             emit(GETLOCAL, creg, 0, 0)
             local jf = emit(JMPNIL, 0, 0, 0)
+            last_tp = saved_tp
 
             fc.loop_depth = fc.loop_depth + 1
             local br = {}
@@ -7122,6 +7538,8 @@ local function custom_loadstring(source, env, opts)
         end
 
         local function parse_function_stmt()
+            local defpos = tp
+            local defline = line_of(defpos)
             advance()
             if tk ~= "name" then
                 fail("function name expected")
@@ -7131,10 +7549,12 @@ local function custom_loadstring(source, env, opts)
             local fname = name
             advance()
             local kind, ref = resolve_var(name)
+            local namewhat = (kind == "upval") and "upvalue" or kind
             local target
             local method = false
 
             if tk == "." or tk == ":" then
+                namewhat = (tk == ":") and "method" or "field"
                 emit_var_get(kind, ref)
                 while true do
                     if tk == "." then
@@ -7179,19 +7599,22 @@ local function custom_loadstring(source, env, opts)
                 target = { kind = kind, ref = ref }
             end
 
-            local idx = compile_funcbody(method)
+            local idx = compile_funcbody(method, defline)
             all_protos[idx].name = fname
+            all_protos[idx].namewhat = namewhat
+            -- The definition and its final store belong to the `function`
+            -- line, even though the store is emitted after the body.
+            local saved_tp = last_tp
+            last_tp = defpos
             emit(CLOSURE, idx, 0, 0)
             emit_store_target(target)
+            last_tp = saved_tp
             fc.nextreg = oldreg
             clear_multi()
         end
 
         parse_stmt = function()
-            if tk == ";" then
-                advance()
-                return
-            elseif tk == "local" then
+            if tk == "local" then
                 parse_local()
             elseif tk == "function" then
                 parse_function_stmt()
@@ -7206,9 +7629,9 @@ local function custom_loadstring(source, env, opts)
             elseif tk == "do" then
                 parse_do()
             elseif tk == "break" then
-                parse_break()
+                return parse_break()
             elseif tk == "return" then
-                parse_return()
+                return parse_return()
             elseif tk == "name" or tk == "(" then
                 parse_assignment_or_call()
             else
@@ -7219,13 +7642,20 @@ local function custom_loadstring(source, env, opts)
         fc = new_fc(nil, true, 0)
         advance()
         while tk ~= "eof" do
-            parse_stmt()
+            local last = parse_stmt()
+            accept(";")
+            if last then
+                break
+            end
+        end
+        if tk ~= "eof" then
+            fail("'<eof>' expected")
         end
         emit(RET, 0, 0, 0)
         if not fc.has_tfor then
             compact_nops(fc)
         end
-        optimize_code(fc.code, fc.ncode)
+        optimize_code(fc.code, fc.ncode, fc)
         if fc.ncode > limits.maxCodeSlots then
             error("code exceeds maxCodeSlots", 0)
         end
@@ -7240,6 +7670,16 @@ local function custom_loadstring(source, env, opts)
             maxreg = fc.maxreg,
             env = env,
             sourceName = sourceName,
+            displayName = displayName,
+            shortSrc = syntaxName,
+            linedefined = 0,
+            lastlinedefined = 0,
+            updesc = fc.upvals,
+            callnames = fc.callnames,
+            callnamewhat = fc.callnamewhat,
+            indexnames = fc.indexnames,
+            indexwhat = fc.indexwhat,
+            opnames = fc.opnames,
             protos = all_protos,
             limits = limits,
         }
@@ -7254,4 +7694,197 @@ local function custom_loadstring(source, env, opts)
     return make_closure(proto, {}, env, true)
 end
 
-return custom_loadstring
+-- Optional second return value: the global environment of the innermost
+-- running guest chunk. Host loaders (loadstring/loadfile/require shims) use it
+-- so `setfenv(0, t)` affects chunks loaded from inside guest code, as it does
+-- in PUC Lua 5.1. The main return value stays the loader function.
+local function current_env()
+    if getfenv then
+        local tenv = getfenv(0)
+        if host_globals and tenv ~= host_globals then
+            return tenv
+        end
+    end
+    local tr = active_trace
+    local frames = tr and tr.frames
+    return frames and frames.root_env or nil
+end
+
+-- In-process dump/undump. PUC serializes bytecode; GoogiVM has no serializer,
+-- so a dump is an opaque token that keeps the prototype alive. Upvalue values
+-- are deliberately dropped, matching Lua 5.1's undump semantics.
+local dump_registry = {}
+local dump_counter = 0
+local DUMP_MARK = "\27GVM"
+
+local function guest_dump(fn)
+    local info = closure_info[fn]
+    if not info then
+        return nil
+    end
+    -- Tokens are only meaningful in this process. Cap the registry so a
+    -- long-running host that dumps thousands of closures does not grow it
+    -- without bound (old tokens simply stop loading).
+    if dump_counter >= 4096 then
+        dump_registry = {}
+        dump_counter = 0
+    end
+    dump_counter = dump_counter + 1
+    dump_registry[dump_counter] = info[1]
+    return DUMP_MARK .. dump_counter
+end
+
+local function guest_undump(s, env)
+    if type(s) ~= "string" or str_sub(s, 1, 4) ~= DUMP_MARK then
+        return nil
+    end
+    local id = tonumber(str_sub(s, 5))
+    local p = id and dump_registry[id]
+    if not p then
+        return nil
+    end
+    local e = env or p.env
+    local ups = { p, e, false, true }
+    for i = 1, #(p.updesc or {}) do
+        ups[i + 4] = { v = nil }
+    end
+    return make_closure(p, ups, e, false)
+end
+
+local function guest_getupvalue(fn, i)
+    local info = closure_info[fn]
+    if not info then
+        return nil
+    end
+    local p = info[1]
+    local ud = p.updesc and p.updesc[i]
+    if not ud then
+        return nil
+    end
+    local cell = info[i + 4]
+    if type(cell) ~= "table" then
+        return nil
+    end
+    return ud.name, cell.v
+end
+
+local function guest_setupvalue(fn, i, v)
+    local info = closure_info[fn]
+    if not info then
+        return nil
+    end
+    local p = info[1]
+    local ud = p.updesc and p.updesc[i]
+    if not ud then
+        return nil
+    end
+    local cell = info[i + 4]
+    if type(cell) ~= "table" then
+        return nil
+    end
+    cell.v = v
+    return ud.name
+end
+
+-- Guest-aware debug information. `arg` is a guest function or a stack level.
+-- Host functions and out-of-range levels return nil so a `debug` shim can fall
+-- back to the host implementation.
+local function collect_activelines(p, acts)
+    if p.lines then
+        local lo = p.linedefined or 0
+        local hi = p.lastlinedefined or 0
+        for _, ln in pairs(p.lines) do
+            -- PUC's line table starts after the `function` line and stops at
+            -- `end`; a line is active only if it carries code.
+            if ln > lo and ln <= hi then
+                acts[ln] = true
+            end
+        end
+    end
+end
+
+local function guest_info(arg)
+    if type(arg) == "function" then
+        local info = closure_info[arg]
+        if not info then
+            return nil
+        end
+        local p = info[1]
+        local acts = {}
+        collect_activelines(p, acts)
+        return {
+            what = (p.linedefined == 0) and "main" or "Lua",
+            source = p.sourceName,
+            short_src = p.shortSrc or p.sourceName,
+            linedefined = p.linedefined or 0,
+            lastlinedefined = p.lastlinedefined or 0,
+            currentline = -1,
+            nups = p.updesc and #p.updesc or 0,
+            func = arg,
+            name = nil,
+            namewhat = "",
+            activelines = acts,
+        }
+    elseif type(arg) == "number" then
+        local tr = active_trace
+        if not tr or not tr.frames or arg < 1 then
+            return nil
+        end
+        local fi = tr.fi
+        local idx = fi - arg + 1
+        local fr = tr.frames[idx]
+        if not fr then
+            return nil
+        end
+        local p = fr.p
+        local curline
+        if idx == fi then
+            curline = p.lines and p.lines[tr[1]]
+        else
+            curline = fr.line or (p.lines and p.lines[fr.pc])
+        end
+        local acts = {}
+        collect_activelines(p, acts)
+        return {
+            what = (p.linedefined == 0) and "main" or "Lua",
+            source = p.sourceName,
+            short_src = p.shortSrc or p.sourceName,
+            linedefined = p.linedefined or 0,
+            lastlinedefined = p.lastlinedefined or 0,
+            currentline = curline or -1,
+            nups = p.updesc and #p.updesc or 0,
+            func = fr.cl,
+            name = fr.callname or p.name,
+            namewhat = fr.callwhat or p.namewhat or "",
+            activelines = acts,
+        }
+    end
+    return nil
+end
+
+local function guest_traceback(msg, level)
+    local tr = active_trace
+    if not tr or not tr.frames then
+        return nil
+    end
+    if msg ~= nil and type(msg) ~= "string" then
+        return msg
+    end
+    local body = append_trace("", tr)
+    if msg == nil then
+        return str_sub(body, 2)
+    end
+    return msg .. body
+end
+
+local vm_api = {
+    current_env = current_env,
+    guest_info = guest_info,
+    dump = guest_dump,
+    undump = guest_undump,
+    getupvalue = guest_getupvalue,
+    setupvalue = guest_setupvalue,
+    traceback = guest_traceback,
+}
+
+return custom_loadstring, vm_api

@@ -58,15 +58,15 @@ return s
     t:expect1("return # [[" .. big .. "]]", 100000)
     t:expect1("--[[" .. string.rep("x", 100000) .. "]] return 7", 7)
 
-    -- Nested do blocks.
-    local depth = 200
+    -- Nested do blocks (Lua 5.1 caps syntactic nesting at 200 levels).
+    local depth = 150
     local nested = string.rep("do ", depth) ..
         "return 123 " .. string.rep("end ", depth)
     t:expect1(nested, 123)
 
     -- Nested parentheses.
-    local expr = "return " .. string.rep("(", 200) .. "1" ..
-        string.rep(")", 200)
+    local expr = "return " .. string.rep("(", 150) .. "1" ..
+        string.rep(")", 150)
     t:expect1(expr, 1)
 
     -- Many parameters and many return values.

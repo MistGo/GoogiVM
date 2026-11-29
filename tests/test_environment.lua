@@ -108,7 +108,16 @@ return x
         local c6 = assert(t:compile(src5, { x = 1, getfenv = getfenv, setfenv = setfenv }))
         t:equal(c6(), 77, "setfenv(level)")
 
-        t:runtime_error("setfenv(0, {})", t.env)
+        -- setfenv(0, t) changes the thread's global environment; getfenv(0)
+        -- reports it and the previous environment can be restored.
+        t:expect([[
+local old = getfenv(0)
+local new = { marker = 7 }
+setfenv(0, new)
+local changed = getfenv(0) == new
+setfenv(0, old)
+return changed, getfenv(0) == old
+]], P(true, true), { getfenv = getfenv, setfenv = setfenv })
 
         -- getfenv(function), setfenv(function) return value.
         t:expect([[

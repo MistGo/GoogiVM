@@ -3,28 +3,44 @@
 #   powershell -ExecutionPolicy Bypass -File benchmarks/official/run_all.ps1 `
 #       -Suite C:\path\to\lua5.1-tests
 #
-# main.lua is skipped: it launches subprocesses through os.execute, which needs a
-# standalone interpreter rather than a library-level VM.
+#   -Lua C:\path\to\lua51.exe   run the suite on PUC Lua 5.1 (the suite's own
+#                               host) instead of LuaJIT.
+#
+# Host-only modules are excluded; see $files below.
 
 param(
     [Parameter(Mandatory = $true)][string]$Suite,
-    [int]$TimeoutSeconds = 60
+    [int]$TimeoutSeconds = 60,
+    [string]$Lua = ""
 )
 
 $ErrorActionPreference = "Stop"
 $runner = Join-Path $PSScriptRoot "run_official.lua"
-$lj = (Get-Command luajit -ErrorAction SilentlyContinue).Source
-if (-not $lj) {
-    $candidate = Join-Path $env:LOCALAPPDATA "Programs\LuaJIT\bin\luajit.exe"
-    if (Test-Path $candidate) { $lj = $candidate }
+if ($Lua -ne "") {
+    if (-not (Test-Path $Lua)) { throw "interpreter not found: $Lua" }
+    $hostExe = (Resolve-Path $Lua).Path
+} else {
+    $hostExe = (Get-Command luajit -ErrorAction SilentlyContinue).Source
+    if (-not $hostExe) {
+        $candidate = Join-Path $env:LOCALAPPDATA "Programs\LuaJIT\bin\luajit.exe"
+        if (Test-Path $candidate) { $hostExe = $candidate }
+    }
 }
-if (-not $lj) { throw "luajit not found" }
+if (-not $hostExe) { throw "luajit not found (pass -Lua <path> to use another host)" }
 
+$hostArgs = @($runner)
+if ((Split-Path $hostExe -Leaf) -match 'luajit') {
+    $hostArgs = @("-joff") + $hostArgs
+}
+
+# Host-only modules are excluded on purpose: main.lua (standalone interpreter,
+# os.execute, argv), db.lua (debug hooks/getlocal/traceback), attrib.lua
+# (package/require/C modules), api.lua (C API), files.lua (io/os file system).
 $files = @(
-    "gc.lua", "db.lua", "calls.lua", "strings.lua", "literals.lua",
-    "attrib.lua", "locals.lua", "constructs.lua", "code.lua", "nextvar.lua",
-    "pm.lua", "api.lua", "events.lua", "vararg.lua", "closure.lua",
-    "errors.lua", "math.lua", "sort.lua", "verybig.lua", "files.lua"
+    "gc.lua", "calls.lua", "strings.lua", "literals.lua", "locals.lua",
+    "constructs.lua", "code.lua", "nextvar.lua", "pm.lua", "events.lua",
+    "vararg.lua", "closure.lua", "errors.lua", "math.lua", "sort.lua",
+    "verybig.lua"
 )
 
 $tmp = Join-Path $env:TEMP ("gvm-official-" + [guid]::NewGuid().ToString("N"))
@@ -44,8 +60,8 @@ try {
         $env:ONLY_FILE = $f
         $out = Join-Path $tmp "out.txt"
         $err = Join-Path $tmp "err.txt"
-        $p = Start-Process -FilePath $lj `
-            -ArgumentList @("-joff", $runner) `
+        $p = Start-Process -FilePath $hostExe `
+            -ArgumentList $hostArgs `
             -WorkingDirectory $Suite -PassThru -NoNewWindow `
             -RedirectStandardOutput $out -RedirectStandardError $err `
             -RedirectStandardInput $stdin

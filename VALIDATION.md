@@ -10,32 +10,63 @@ Harness code: `benchmarks/official/`, `benchmarks/pipeline/`.
 
 ## 1. Official Lua 5.1 test suite
 
-Run per module from the suite directory, each in its own process with a timeout:
+The suite is run on **PUC Lua 5.1**, the host it was written for, one module per
+process with a timeout:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File benchmarks/official/run_all.ps1 `
-    -Suite C:\path\to\lua5.1-tests -TimeoutSeconds 45
+    -Suite C:\path\to\lua5.1-tests `
+    -Lua C:\path\to\lua51.exe -TimeoutSeconds 120
 ```
 
-`main.lua` is skipped: it launches subprocesses through `os.execute` and needs a
-standalone interpreter. `loadstring`/`load`/`loadfile`/`dofile`/`require` are
-shimmed so dynamically loaded source runs through the VM; binary `string.dump`
-chunks fall back to the host.
+`loadstring`/`load`/`loadfile`/`dofile`/`require` are shimmed so dynamically
+loaded source runs through the VM. `string.dump` of a guest closure uses an
+in-process token understood by the `loadstring` shim (upvalue values are
+dropped, as in Lua 5.1's undump).
+
+### Scope
+
+Sixteen language modules are run. Five host-only modules are intentionally
+excluded, because they test facilities that do not exist on GoogiVM's target
+hosts and are not part of the language implementation:
+
+| Excluded | Why |
+|---|---|
+| `main.lua` | standalone interpreter, `os.execute`, command-line `arg` |
+| `db.lua` | full debug library: line/call/return/count hooks, `getlocal`/`setlocal`, coroutine tracebacks |
+| `attrib.lua` | `package`/`require` search paths, `module`, C modules via `loadlib` |
+| `api.lua` | the host C API (`lua_State`), not the VM |
+| `files.lua` | `io`/`os` file-system semantics (and Windows `os.rename`) |
 
 ### Result
 
-**8 passed, 12 failed, 0 timed out** (after the fixes below).
+**16 passed, 0 failed, 0 timed out** on PUC Lua 5.1:
 
-Passed: `code`, `nextvar`, `pm`, `api`, `events`, `math`, `sort`, `verybig`.
+`gc`, `calls`, `strings`, `literals`, `locals`, `constructs`, `code`,
+`nextvar`, `pm`, `events`, `vararg`, `closure`, `errors`, `math`, `sort`,
+`verybig`.
+
+LuaJIT is also run for information (12/16). Its four remaining failures are
+host-library differences, not VM bugs: finalizer errors are reported to stderr
+instead of raised (`gc`), LuaJIT's `%q` does not zero-pad (`strings`), the
+locale decimal point handling differs (`literals`), and one error-message check
+depends on PUC's exact wording (`errors`).
 
 ### Bugs found and fixed during this validation
 
 | Test | Root cause | Fix |
 |---|---|---|
-| `main.lua` (compile) | a leading `#!` line was parsed as Lua | skip the shebang line, preserving line numbers (`custom_loadstring`) |
+| `main.lua` (compile) | a leading `#!` line was parsed as Lua | skip the shebang line, preserving line numbers |
 | `events.lua:294`, `locals.lua:79` | `getfenv(0)` returned the current frame's env; `setfenv(1, ...)` then made it differ from the thread env | store `frames.root_env` at entry and return it for level 0 |
-| `nextvar.lua:392` (generic `for` with 5 variables) | a captured local (a heap cell) was used as a table register by the direct-slot index optimization; the loop iterator's table stayed empty | reverted the direct-slot fast path; always copy the base through `GETLOCAL`/`GETCELL` into a temp. This also fixed every `t[i] = v` where `t` is captured later |
-| `calls.lua` (hang) | the harness `load(reader)` waited for `nil`; the official reader returns `""` at EOF | treat an empty chunk as EOF, as the C reader does |
+| `nextvar.lua:392` (generic `for` with 5 variables) | a captured local (a heap cell) was used as a table register by the direct-slot index optimization; the iterator's table stayed empty | reverted the direct-slot fast path; always copy the base through `GETLOCAL`/`GETCELL` |
+| `calls.lua` (hang) | the harness `load(reader)` waited for `nil`; the official reader returns `""` at EOF | treat an empty chunk as EOF and stop on a hard syntax error |
+| `gc.lua`, `closure.lua` | dead registers stayed in the register file and the host GC saw them as roots | added opcode 197 `CLEARREG`; emitted at scope exits, loop exits and table constructors; `RET` clears the callee window; pooled frames/traces are cleared |
+| `gc.lua` (finalizers) | a weak-key-only `closure_info` kept a finalizer cycle reachable | `closure_info` now uses `__mode="kv"` (a live closure keeps its own record through its host upvalue) |
+| `vararg.lua` | legacy `arg` table missing | hidden `arg` local for vararg functions; filled only when the body does not use `...` |
+| `locals.lua`, `closure.lua` | `setfenv(0, t)` was rejected | level 0 now updates the thread's guest global environment; host loaders inherit it |
+| `calls`, `literals`, `constructs`, `closure` | host `debug.getinfo` saw the wrapper, not the guest prototype | guest-aware `getinfo` (levels, `source`/`short_src`, line ranges, active lines, call-site `name`/`namewhat`), plus guest `getupvalue`/`setupvalue`, `traceback` and dump/undump |
+| `errors.lua` | syntax/runtime messages had host wording | PUC chunk ids (`[string "..."]`, `@file`, `=name`), `near` uses the raw lexeme, callee/operand names recovered from call/index/operator annotations, "stack overflow" at the depth limit |
+| `errors.lua` (grammar) | leading/duplicate `;` accepted, `f\n(x)` accepted | Lua 5.1 grammar: one `;` after a statement, `return`/`break` end the block, ambiguous call syntax rejected, 200-level syntax limit, 200 locals / 60 upvalues |
 
 The captured-local bug was the most serious: it silently produced an **empty
 table** for code such as
@@ -46,56 +77,37 @@ for i = 1, 3 do t[i] = i * 10 end
 local g = function() return t end   -- captures t, turning it into a cell
 ```
 
-The fix restored correctness; the regular regression suite (18,745 checks on
-LuaJIT, 18,721 on Lua 5.4) is green.
+The regular regression suite is green: **18,749 checks on LuaJIT, 18,725 on
+Lua 5.4**.
 
-### Remaining failures, by category
+### GC/weak-table issue in detail
 
-| Test | Failure | Category | Suggested fix |
-|---|---|---|---|
-| `gc.lua:197` | one extra entry survives in a weak table | **GC rooting** | clear dead registers at scope/loop exit, or track a per-frame register top (see below) |
-| `closure.lua:26` | waits for a weak value that is never collected | **GC rooting** | same |
-| `db.lua:30`, `literals.lua:117`, `constructs.lua:189`, `calls.lua:241` | `debug.getinfo` sees the host wrapper, not the guest prototype | host integration | guest-aware `debug.getinfo` using `closure_info`/`proto.lines`; or document `debug` as unsupported |
-| `strings.lua:105` | `string.format("%q", "\0")` is `"\0"` vs PUC's `"\000"` | host library | host-dependent; not a VM bug |
-| `attrib.lua:68` | `require"C"` / C modules | harness/`package` | use `package.path` + `package.loadlib`; C libraries are not present in the tarball |
-| `locals.lua:81` | `setfenv(0, ...)` is rejected | sandbox policy | deliberate: changing the thread env would expose host globals. Document it, or allow it only when the embedder opts in |
-| `vararg.lua:6` | legacy `arg` table is missing in vararg functions | Lua 5.1 compat feature | create a per-call `arg` table (`{n=..., ...}`) in the function prologue for vararg functions |
-| `errors.lua:20` | syntax errors say `sourceName:line: ...`, PUC says `[string "..."]:line: ...` | message format | format `loadstring` chunks as `[string "..."]` when the source name is the default |
-| `files.lua:59` | `os.rename` of an open file fails | Windows host | OS-specific; the suite README warns about this |
+GoogiVM keeps registers and temporaries in one Lua table `S`. The host GC
+treats every entry of that table as a root, including registers that are dead
+at the bytecode level, while PUC traverses only up to the current stack top.
 
-### The GC/weak-table issue in detail
+`CLEARREG` (opcode 197) nils a register range at the points where the compiler
+knows the values are dead:
 
-GoogiVM keeps registers and temporaries in one Lua table `S`. The host GC treats
-**every entry** of that table as a root, including registers that are dead at
-the bytecode level. PUC Lua traverses only up to the current stack top, so a
-dead `local t` does not keep the last table alive.
+- `leave_scope` (block/`if`/`do` exits, and the `while` body end);
+- numeric/generic `for` exits, after the back-edge;
+- table constructors (the temporary table/list/key registers);
+- function returns clear the callee's register window before pooling the frame.
 
-In `gc.lua` this leaves one extra weak-table entry, and in `closure.lua` the
-weak value is never collected, so the loop runs until the instruction limit.
-
-Fix options, in order of effort:
-
-1. **Emit a `CLEAR` for registers that a scope frees.** In `leave_scope`, and
-   before a loop back-edge, emit one opcode that nils `S[base+r .. base+maxreg-1]`.
-   Cheap to implement, costs one dispatch per block/iteration.
-2. **Track a per-frame register top** (`regtop`) updated by the compiler at
-   scope boundaries, and have the host GC see only `S[1..abs_top]`. This needs
-   a runtime stack top distinct from `maxreg`; closer to PUC semantics.
-3. Accept it and document that weak-table collection is not guaranteed for
-   objects held only by dead registers.
-
-Option 1 is the smallest change and would make both tests pass.
+Two further roots were removed: pooled frames/traces now drop `ups`/`env`/`cl`
+references, and `closure_info` uses weak values so a finalizer closure's
+upvalues do not keep a userdata cycle alive.
 
 ### Opcode-level notes
 
 - Generic `for` with more than two variables uses the base path:
-  `CALLD` → `PEEK` → `SETLOCAL` × N → `JMPNIL`. It is correct now; the TFOR
-  fusions only cover 1–2 variables.
+  `CALLD` → `PEEK` → `SETLOCAL` × N → `JMPNIL`; TFOR fusions only cover 1–2.
 - The captured-local bug lived in the compiler's index-target fast path, not in
   an opcode handler: it used the local's slot directly instead of the temp that
   `GETLOCAL`/`GETCELL` produced.
-- Legacy `arg` would live in the vararg function prologue; the VM already
-  packs varargs into `va`, so `arg` can be the same table.
+- The compatibility `arg` local shares the `va` table already built for `...`.
+- `CLEARREG` reuses the unused opcode 197 slot, so the generated dispatch tree
+  does not need a new top-level comparison.
 
 ---
 

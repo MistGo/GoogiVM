@@ -85,8 +85,7 @@ return t.x
     -- More than 60 upvalues in a script function.
     local names = {}
     local values = {}
-    local terms = {}
-    for i = 1, 100 do
+    for i = 1, 50 do
         names[i] = "x" .. i
         values[i] = i
     end
@@ -95,11 +94,19 @@ return t.x
         "local function f() return " .. table.concat(names, " + ") ..
         " end\nreturn f()"
     local f, err = t:compile(src)
-    t:check(f ~= nil, "100-upvalue compile: " .. tostring(err))
+    t:check(f ~= nil, "50-upvalue compile: " .. tostring(err))
     if f then
         local ok, v = pcall(f)
-        t:check(ok and v == 5050, "100-upvalue result: " .. tostring(v))
+        t:check(ok and v == 1275, "50-upvalue result: " .. tostring(v))
     end
+
+    -- Lua 5.1 caps a function at 60 upvalues.
+    local many = {}
+    for i = 1, 70 do many[i] = "x" .. i end
+    local f2, err2 = t:compile("local " .. table.concat(many, ",") ..
+        " = 1\nreturn function() return " .. table.concat(many, "+") .. " end")
+    t:check(f2 == nil and tostring(err2):find("upvalues", 1, true) ~= nil,
+        "more than 60 upvalues must be rejected")
 
     -- Nested upvalue propagation through an intermediate function.
     t:expect([[

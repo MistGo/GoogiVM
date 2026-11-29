@@ -58,7 +58,8 @@ return pcall(setfenv, 0, {})
         t:check(f ~= nil, "guest pcall(setfenv, 0) compiled")
         if f then
             local ok, res = pcall(f)
-            t:check(ok and res == false, "pcall(setfenv, 0, {}) must be blocked")
+            t:check(ok and res == true,
+                "pcall(setfenv, 0, {}) changes the thread environment")
         end
     end
 

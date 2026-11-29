@@ -114,7 +114,10 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `207` | `DIV_K` | `k / x`, used when inlining a leaf whose constant numerator can stay out of the caller stack |
 | `208` | `DIV_K_MUL_ADD_SETLOCAL_FORLOOP` | `DIV_K` followed by the loop-end multiply/add/store |
 
-Opcode number `197` is an unused gap.
+Opcode `197` is `CLEARREG`: it nils a range of registers (`A` = first slot,
+`B` = count). The compiler emits it at scope exits, loop exits and after table
+constructors so dead values are not seen as GC roots; `RET` also wipes the
+returning frame's register window before pooling it.
 
 ### Leaf-Function Inlining
 
@@ -127,7 +130,7 @@ Opcode number `197` is an unused gap.
 - **Shared Stack (`S`) & Explicit Frames (`frames`):**
   All active interpreted functions share a single Lua table `S`. Frame `fi` has its local registers at `S[base .. base + maxreg - 1]` and its expression stack above `base + maxreg - 1`.
 - **Frame Pooling (`free_frames`):**
-  Returning from an interpreted call recycles the frame table into `free_frames` (up to 64 entries), eliminating table allocations on hot call paths (`fib`, recursion, closures).
+  Returning from an interpreted call recycles the frame table into `free_frames` (up to 64 entries), eliminating table allocations on hot call paths (`fib`, recursion, closures). Before pooling, the frame's `p`/`ups`/`env`/`cl`/`va` fields are cleared so a recycled record is not a GC root.
 - **Tail-Call Optimization (`CALLD` with `C = 1`):**
   `parse_return` marks `return f(...)` calls with `C = 1`. When `f` is an interpreted closure, `CALLD` overwrites `cur` in place and jumps to `pc = proto.entry` without growing `fi` or consuming `maxCallDepth`.
 - **Entry NOP Skip:**

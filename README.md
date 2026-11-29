@@ -182,8 +182,9 @@ arithmetic, memory, calls, closures, tables, strings, metatables, varargs,
 sorting and allocation) and the Benchmarks Game pipeline in
 [`benchmarks/pipeline/`](benchmarks/pipeline/README.md).
 
-Correctness results (official Lua 5.1 suite, fixed bugs, remaining host
-limitations) and the measured bottlenecks are in [`VALIDATION.md`](VALIDATION.md).
+Correctness results (the 16 language modules of the official Lua 5.1 suite,
+all green on PUC 5.1) and the measured bottlenecks are in
+[`VALIDATION.md`](VALIDATION.md).
 
 Reproduce:
 
@@ -228,10 +229,20 @@ lua run_all_tests.lua
 ```
 
 Expected output:
-- **LuaJIT 2.1.1720049189:** `TOTAL: 18745 checks, 0 failed`
-- **Lua 5.4.6:** `TOTAL: 18721 checks, 0 failed`
+- **LuaJIT 2.1.1720049189:** `TOTAL: 18749 checks, 0 failed`
+- **Lua 5.4.6:** `TOTAL: 18725 checks, 0 failed`
 
 See [`tests/README.md`](tests/README.md) for a description of all 17 test modules.
+
+The official Lua 5.1 suite is run separately on PUC Lua 5.1:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File benchmarks/official/run_all.ps1 `
+    -Suite <lua5.1-tests> -Lua <lua51.exe>
+```
+
+All 16 language modules pass. Host-only modules (`main`, `db`, `attrib`, `api`,
+`files`) are excluded; see [`VALIDATION.md`](VALIDATION.md).
 
 ---
 

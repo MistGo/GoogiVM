@@ -4,7 +4,8 @@ return function(t)
     -- Empty/whitespace-only chunks.
     t:expect("", P())
     t:expect(" \t\r\n\f\v ", P())
-    t:expect(";;;", P())
+    t:compile_error(";")
+    t:compile_error(";;;")
 
     -- Comments.
     t:expect("-- comment", P())
@@ -73,9 +74,11 @@ b"]=], "a\nb")
     t:expect1("return not nil", true)
     t:expect1("return true and false or true", true)
 
-    -- Semicolons and empty statements.
-    t:expect1(";;; return 5 ;;;", 5)
+    -- Semicolons: at most one after a statement (Lua 5.1 grammar).
+    t:expect1("return 5;", 5)
     t:expect1("local x=1; return x;", 1)
+    t:compile_error("; return 5")
+    t:compile_error("return 5;;")
 
     -- Malformed tokens / literals.
     t:compile_error("return 'abc")
