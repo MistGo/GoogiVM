@@ -1,49 +1,49 @@
 label,host,jit,engine,workload,category,n,ms,compile_us,ratio,ok
 lua54,Lua 5.4,false,native,arith_int,integer arithmetic,2000000,16.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,arith_int,integer arithmetic,2000000,337.000000,0.000,21.0625,true
-lua54,Lua 5.4,false,native,arith_float,float math,2000000,25.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,arith_float,float math,2000000,671.000000,0.000,26.8400,true
+lua54,Lua 5.4,false,googi,arith_int,integer arithmetic,2000000,336.000000,0.000,21.0000,true
+lua54,Lua 5.4,false,native,arith_float,float math,2000000,24.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,arith_float,float math,2000000,676.000000,0.000,28.1667,true
 lua54,Lua 5.4,false,native,nbody_lite,float arrays,8000,10.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,nbody_lite,float arrays,8000,275.000000,1000.000,27.5000,true
-lua54,Lua 5.4,false,native,memory_array,memory load/store,1000000,20.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,memory_array,memory load/store,1000000,346.000000,0.000,17.3000,true
+lua54,Lua 5.4,false,googi,nbody_lite,float arrays,8000,279.000000,1000.000,27.9000,true
+lua54,Lua 5.4,false,native,memory_array,memory load/store,1000000,19.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,memory_array,memory load/store,1000000,341.000000,0.000,17.9474,true
 lua54,Lua 5.4,false,native,branchy_collatz,branchy control flow,10000,20.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,branchy_collatz,branchy control flow,10000,290.000000,0.000,14.5000,true
+lua54,Lua 5.4,false,googi,branchy_collatz,branchy control flow,10000,288.000000,0.000,14.4000,true
 lua54,Lua 5.4,false,native,calls_2arg,function calls,1000000,17.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,calls_2arg,function calls,1000000,161.000000,0.000,9.4706,true
-lua54,Lua 5.4,false,native,calls_method,OOP / methods,100000,19.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,calls_method,OOP / methods,100000,289.000000,0.000,15.2105,true
-lua54,Lua 5.4,false,native,recursion_fib,recursion,24,2.750000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,recursion_fib,recursion,24,120.000000,0.000,43.6364,true
-lua54,Lua 5.4,false,native,tail_recursion,tail calls,1000000,15.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,tail_recursion,tail calls,1000000,692.000000,0.000,46.1333,true
+lua54,Lua 5.4,false,googi,calls_2arg,function calls,1000000,162.000000,0.000,9.5294,true
+lua54,Lua 5.4,false,native,calls_method,OOP / methods,100000,20.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,calls_method,OOP / methods,100000,318.000000,0.000,15.9000,true
+lua54,Lua 5.4,false,native,recursion_fib,recursion,24,2.250000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,recursion_fib,recursion,24,142.000000,0.000,63.1111,true
+lua54,Lua 5.4,false,native,tail_recursion,tail calls,1000000,16.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,tail_recursion,tail calls,1000000,720.000000,0.000,45.0000,true
 lua54,Lua 5.4,false,native,closures_upvalue,closures / upvalues,50000,11.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,closures_upvalue,closures / upvalues,50000,131.000000,0.000,11.9091,true
-lua54,Lua 5.4,false,native,table_construct,table constructors,200000,36.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,table_construct,table constructors,200000,265.000000,0.000,7.3611,true
-lua54,Lua 5.4,false,native,table_hash,hash tables,50000,21.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,table_hash,hash tables,50000,40.000000,0.000,1.9048,true
+lua54,Lua 5.4,false,googi,closures_upvalue,closures / upvalues,50000,124.000000,0.000,11.2727,true
+lua54,Lua 5.4,false,native,table_construct,table constructors,200000,43.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,table_construct,table constructors,200000,274.000000,0.000,6.3721,true
+lua54,Lua 5.4,false,native,table_hash,hash tables,50000,19.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,table_hash,hash tables,50000,42.000000,0.000,2.2105,true
 lua54,Lua 5.4,false,native,ipairs_loop,ipairs,500000,16.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,ipairs_loop,ipairs,500000,156.000000,0.000,9.7500,true
+lua54,Lua 5.4,false,googi,ipairs_loop,ipairs,500000,160.000000,0.000,10.0000,true
 lua54,Lua 5.4,false,native,pairs_loop,pairs / next,200000,8.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,pairs_loop,pairs / next,200000,65.000000,0.000,8.1250,true
+lua54,Lua 5.4,false,googi,pairs_loop,pairs / next,200000,66.000000,0.000,8.2500,true
 lua54,Lua 5.4,false,native,string_concat,string building,50000,8.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,string_concat,string building,50000,36.000000,0.000,4.5000,true
-lua54,Lua 5.4,false,native,string_ops,string library,20000,11.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,string_ops,string library,20000,38.000000,0.000,3.4545,true
-lua54,Lua 5.4,false,native,metatable_add,metatables,50000,7.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,metatable_add,metatables,50000,79.000000,0.000,11.2857,true
-lua54,Lua 5.4,false,native,varargs,varargs,200000,37.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,varargs,varargs,200000,1262.000000,0.000,34.1081,true
-lua54,Lua 5.4,false,native,sort_comparator,table.sort,20000,12.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,sort_comparator,table.sort,20000,336.000000,0.000,28.0000,true
-lua54,Lua 5.4,false,native,sieve,sieve,200000,7.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,sieve,sieve,200000,98.000000,0.000,14.0000,true
-lua54,Lua 5.4,false,native,matmul,matrix multiply,64,4.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,matmul,matrix multiply,64,95.000000,0.000,23.7500,true
+lua54,Lua 5.4,false,googi,string_concat,string building,50000,41.000000,0.000,5.1250,true
+lua54,Lua 5.4,false,native,string_ops,string library,20000,10.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,string_ops,string library,20000,37.000000,0.000,3.7000,true
+lua54,Lua 5.4,false,native,metatable_add,metatables,50000,6.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,metatable_add,metatables,50000,83.000000,0.000,13.8333,true
+lua54,Lua 5.4,false,native,varargs,varargs,200000,38.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,varargs,varargs,200000,1367.000000,0.000,35.9737,true
+lua54,Lua 5.4,false,native,sort_comparator,table.sort,20000,13.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,sort_comparator,table.sort,20000,342.000000,0.000,26.3077,true
+lua54,Lua 5.4,false,native,sieve,sieve,200000,6.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,sieve,sieve,200000,97.000000,0.000,16.1667,true
+lua54,Lua 5.4,false,native,matmul,matrix multiply,64,3.750000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,matmul,matrix multiply,64,95.000000,0.000,25.3333,true
 lua54,Lua 5.4,false,native,quicksort,recursive sort,50000,18.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,quicksort,recursive sort,50000,507.000000,0.000,28.1667,true
+lua54,Lua 5.4,false,googi,quicksort,recursive sort,50000,554.000000,0.000,30.7778,true
 lua54,Lua 5.4,false,native,json_encode,string serialisation,20000,6.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,json_encode,string serialisation,20000,25.000000,0.000,4.1667,true
-lua54,Lua 5.4,false,native,binary_trees,allocation,200,73.000000,0.000,-1.0000,true
-lua54,Lua 5.4,false,googi,binary_trees,allocation,200,1188.000000,0.000,16.2740,true
+lua54,Lua 5.4,false,googi,json_encode,string serialisation,20000,23.000000,0.000,3.8333,true
+lua54,Lua 5.4,false,native,binary_trees,allocation,200,86.000000,0.000,-1.0000,true
+lua54,Lua 5.4,false,googi,binary_trees,allocation,200,1382.000000,0.000,16.0698,true

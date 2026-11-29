@@ -1,73 +1,73 @@
 label,host,jit,engine,workload,category,n,ms,compile_us,ratio,ok
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,arith_int,integer arithmetic,2000000,26.000000,0.000,-1.0000,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,arith_int,integer arithmetic,2000000,246.000000,0.000,9.4615,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,arith_int,integer arithmetic,2000000,316.000000,18000.000,12.1538,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,arith_int,integer arithmetic,2000000,318.000000,19000.000,12.2308,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,arith_float,float math,2000000,17.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,arith_float,float math,2000000,468.000000,0.000,27.5294,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,arith_float,float math,2000000,550.000000,20000.000,32.3529,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,arith_float,float math,2000000,471.000000,0.000,27.7059,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,arith_float,float math,2000000,561.000000,19000.000,33.0000,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,nbody_lite,float arrays,8000,7.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,nbody_lite,float arrays,8000,188.000000,1000.000,26.8571,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,nbody_lite,float arrays,8000,196.000000,19000.000,28.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,native,memory_array,memory load/store,1000000,12.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,memory_array,memory load/store,1000000,220.000000,0.000,18.3333,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,memory_array,memory load/store,1000000,212.000000,20000.000,17.6667,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,nbody_lite,float arrays,8000,204.000000,1000.000,29.1429,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,nbody_lite,float arrays,8000,205.000000,20000.000,29.2857,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,native,memory_array,memory load/store,1000000,13.000000,0.000,-1.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,memory_array,memory load/store,1000000,228.000000,0.000,17.5385,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,memory_array,memory load/store,1000000,221.000000,20000.000,17.0000,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,branchy_collatz,branchy control flow,10000,10.000000,0.000,-1.0000,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,branchy_collatz,branchy control flow,10000,191.000000,0.000,19.1000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,branchy_collatz,branchy control flow,10000,216.000000,18000.000,21.6000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,native,calls_2arg,function calls,1000000,7.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,calls_2arg,function calls,1000000,108.000000,0.000,15.4286,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,calls_2arg,function calls,1000000,1033.000000,18000.000,147.5714,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,branchy_collatz,branchy control flow,10000,216.000000,19000.000,21.6000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,native,calls_2arg,function calls,1000000,8.000000,0.000,-1.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,calls_2arg,function calls,1000000,108.000000,0.000,13.5000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,calls_2arg,function calls,1000000,1093.000000,22000.000,136.6250,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,calls_method,OOP / methods,100000,8.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,calls_method,OOP / methods,100000,164.000000,0.000,20.5000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,calls_method,OOP / methods,100000,248.000000,19000.000,31.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,calls_method,OOP / methods,100000,193.000000,0.000,24.1250,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,calls_method,OOP / methods,100000,258.000000,18000.000,32.2500,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,recursion_fib,recursion,24,1.750000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,recursion_fib,recursion,24,73.000000,0.000,41.7143,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,recursion_fib,recursion,24,173.000000,20000.000,98.8571,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,recursion_fib,recursion,24,86.000000,0.000,49.1429,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,recursion_fib,recursion,24,171.000000,19000.000,97.7143,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,tail_recursion,tail calls,1000000,11.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,tail_recursion,tail calls,1000000,438.000000,0.000,39.8182,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,tail_recursion,tail calls,1000000,-1.000000,19000.000,-1.0000,false
-luajit-jit-off,LuaJIT 2.1.1720049189,false,native,closures_upvalue,closures / upvalues,50000,3.750000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,closures_upvalue,closures / upvalues,50000,92.000000,0.000,24.5333,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,closures_upvalue,closures / upvalues,50000,124.000000,18000.000,33.0667,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,native,table_construct,table constructors,200000,49.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,table_construct,table constructors,200000,147.000000,0.000,3.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,table_construct,table constructors,200000,155.000000,18000.000,3.1633,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,native,table_hash,hash tables,50000,8.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,table_hash,hash tables,50000,21.000000,0.000,2.6250,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,table_hash,hash tables,50000,30.000000,19000.000,3.7500,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,native,ipairs_loop,ipairs,500000,5.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,ipairs_loop,ipairs,500000,108.000000,0.000,21.6000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,ipairs_loop,ipairs,500000,119.000000,19000.000,23.8000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,native,pairs_loop,pairs / next,200000,1.750000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,pairs_loop,pairs / next,200000,44.000000,1000.000,25.1429,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,pairs_loop,pairs / next,200000,50.000000,20000.000,28.5714,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,tail_recursion,tail calls,1000000,455.000000,0.000,41.3636,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,tail_recursion,tail calls,1000000,-1.000000,20000.000,-1.0000,false
+luajit-jit-off,LuaJIT 2.1.1720049189,false,native,closures_upvalue,closures / upvalues,50000,3.500000,0.000,-1.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,closures_upvalue,closures / upvalues,50000,71.000000,0.000,20.2857,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,closures_upvalue,closures / upvalues,50000,79.000000,19000.000,22.5714,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,native,table_construct,table constructors,200000,10.000000,0.000,-1.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,table_construct,table constructors,200000,155.000000,0.000,15.5000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,table_construct,table constructors,200000,157.000000,20000.000,15.7000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,native,table_hash,hash tables,50000,7.000000,0.000,-1.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,table_hash,hash tables,50000,20.000000,0.000,2.8571,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,table_hash,hash tables,50000,28.000000,19000.000,4.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,native,ipairs_loop,ipairs,500000,6.000000,0.000,-1.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,ipairs_loop,ipairs,500000,110.000000,1000.000,18.3333,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,ipairs_loop,ipairs,500000,117.000000,18000.000,19.5000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,native,pairs_loop,pairs / next,200000,2.000000,0.000,-1.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,pairs_loop,pairs / next,200000,44.000000,0.000,22.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,pairs_loop,pairs / next,200000,47.000000,19000.000,23.5000,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,string_concat,string building,50000,3.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,string_concat,string building,50000,24.000000,0.000,8.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,string_concat,string building,50000,19.000000,18000.000,6.3333,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,string_concat,string building,50000,25.000000,0.000,8.3333,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,string_concat,string building,50000,20.000000,18000.000,6.6667,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,string_ops,string library,20000,7.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,string_ops,string library,20000,23.000000,0.000,3.2857,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,string_ops,string library,20000,23.000000,18000.000,3.2857,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,string_ops,string library,20000,24.000000,0.000,3.4286,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,string_ops,string library,20000,22.000000,20000.000,3.1429,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,metatable_add,metatables,50000,2.750000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,metatable_add,metatables,50000,51.000000,0.000,18.5455,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,metatable_add,metatables,50000,56.000000,18000.000,20.3636,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,metatable_add,metatables,50000,50.000000,0.000,18.1818,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,metatable_add,metatables,50000,50.000000,18000.000,18.1818,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,varargs,varargs,200000,18.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,varargs,varargs,200000,777.000000,0.000,43.1667,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,varargs,varargs,200000,888.000000,19000.000,49.3333,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,varargs,varargs,200000,854.000000,0.000,47.4444,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,varargs,varargs,200000,931.000000,18000.000,51.7222,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,sort_comparator,table.sort,20000,12.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,sort_comparator,table.sort,20000,223.000000,0.000,18.5833,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,sort_comparator,table.sort,20000,271.000000,20000.000,22.5833,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,native,sieve,sieve,200000,4.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,sieve,sieve,200000,72.000000,0.000,18.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,sieve,sieve,200000,80.000000,20000.000,20.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,sort_comparator,table.sort,20000,194.000000,0.000,16.1667,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,sort_comparator,table.sort,20000,246.000000,20000.000,20.5000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,native,sieve,sieve,200000,4.500000,0.000,-1.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,sieve,sieve,200000,77.000000,0.000,17.1111,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,sieve,sieve,200000,78.000000,21000.000,17.3333,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,matmul,matrix multiply,64,3.500000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,matmul,matrix multiply,64,66.000000,0.000,18.8571,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,matmul,matrix multiply,64,77.000000,20000.000,22.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,matmul,matrix multiply,64,64.000000,0.000,18.2857,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,matmul,matrix multiply,64,80.000000,18000.000,22.8571,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,quicksort,recursive sort,50000,15.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,quicksort,recursive sort,50000,296.000000,0.000,19.7333,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,quicksort,recursive sort,50000,333.000000,21000.000,22.2000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,quicksort,recursive sort,50000,331.000000,0.000,22.0667,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,quicksort,recursive sort,50000,331.000000,18000.000,22.0667,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,native,json_encode,string serialisation,20000,2.750000,0.000,-1.0000,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,json_encode,string serialisation,20000,11.000000,0.000,4.0000,true
 luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,json_encode,string serialisation,20000,10.000000,18000.000,3.6364,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,native,binary_trees,allocation,200,35.000000,0.000,-1.0000,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,binary_trees,allocation,200,736.000000,0.000,21.0286,true
-luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,binary_trees,allocation,200,1449.000000,17000.000,41.4000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,native,binary_trees,allocation,200,29.000000,0.000,-1.0000,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,googi,binary_trees,allocation,200,885.000000,0.000,30.5172,true
+luajit-jit-off,LuaJIT 2.1.1720049189,false,fione,binary_trees,allocation,200,1405.000000,18000.000,48.4483,true

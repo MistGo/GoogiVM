@@ -118,7 +118,7 @@ lua51 benchmarks/pipeline/runner.lua puc51              # native PUC 5.1 vs VM
 luajit -joff benchmarks/pipeline/runner.lua luajit-jit-off
 ```
 
-`SCALE=1`, two samples after one warm-up. Compile/load time is measured
+`SCALE=1`, three samples after one warm-up. Compile/load time is measured
 separately; memory is the `collectgarbage("count")` growth across the run
 (allocation pressure, including garbage).
 
@@ -126,45 +126,45 @@ separately; memory is the `collectgarbage("count")` growth across the run
 
 | Workload | Native compile | VM compile | Native exec | VM exec | Ratio | Native KB | VM KB |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| nbody | 0.0 | 20.0 | 105 | 2769 | 26.4x | 0.0 | 0.0 |
-| spectral-norm | 0.0 | 20.0 | 199 | 3239 | 16.3x | 0.0 | 0.0 |
-| mandelbrot | 0.0 | 20.0 | 41 | 1400 | 34.2x | 0.0 | 0.0 |
-| binary-trees | 0.0 | 20.0 | 31 | 589 | 19.0x | 0.6 | 0.8 |
-| fannkuch-redux | 0.0 | 20.0 | 3 | 100 | 33.3x | 0.0 | 0.0 |
-| pidigits | 0.0 | 20.0 | 1 | 94 | 94.0x | 0.0 | 0.0 |
-| fasta | 0.0 | 20.0 | 18 | 682 | 37.9x | 2.5 | 2.5 |
-| k-nucleotide | 0.0 | 20.0 | 3 | 71 | 23.7x | 0.6 | 0.6 |
-| reverse-complement | 0.0 | 1.0 | 2 | 73 | 36.5x | 0.6 | 0.6 |
-| regex-redux | 0.0 | 1.0 | 2 | 9 | 4.5x | 0.1 | 0.1 |
-| micro-sieve-100k | 0.0 | 0.0 | 4 | 101 | 25.3x | 2.0 | 2.0 |
-| micro-fib-30 | 0.0 | 1.0 | 64 | 4304 | 67.3x | 0.0 | 0.0 |
-| micro-closures-1m | 0.0 | 0.0 | 24 | 1572 | 65.5x | 0.0 | 0.0 |
-| micro-float-5m | 0.0 | 0.0 | 63 | 3629 | 57.6x | 0.0 | 0.0 |
+| nbody | 0.0 | 21.0 | 110 | 2932 | 26.7x | 0.0 | 0.0 |
+| spectral-norm | 0.0 | 21.0 | 203 | 3341 | 16.5x | 0.0 | 0.0 |
+| mandelbrot | 0.0 | 21.0 | 41 | 1420 | 34.6x | 0.0 | 0.0 |
+| binary-trees | 0.0 | 21.0 | 26 | 677 | 26.0x | 1.5 | 2.0 |
+| fannkuch-redux | 0.0 | 21.0 | 3 | 115 | 38.3x | 0.0 | 0.0 |
+| pidigits | 0.0 | 21.0 | 2 | 91 | 45.5x | 0.0 | 0.0 |
+| fasta | 0.0 | 21.0 | 18 | 699 | 38.8x | 2.5 | 2.5 |
+| k-nucleotide | 0.0 | 21.0 | 3 | 73 | 24.3x | 0.6 | 0.6 |
+| reverse-complement | 0.0 | 2.0 | 3 | 78 | 26.0x | 0.6 | 0.6 |
+| regex-redux | 0.0 | 0.0 | 2 | 9 | 4.5x | 0.1 | 0.1 |
+| micro-sieve-100k | 0.0 | 0.0 | 4 | 100 | 25.0x | 2.0 | 2.0 |
+| micro-fib-30 | 0.0 | 1.0 | 67 | 5050 | 75.4x | 0.0 | 0.0 |
+| micro-closures-1m | 0.0 | 0.0 | 24 | 1845 | 76.9x | 0.0 | 0.0 |
+| micro-float-5m | 0.0 | 1.0 | 65 | 3707 | 57.0x | 0.0 | 0.0 |
 
-Total: native **560 ms**, GoogiVM **18,632 ms** — **33.3x**.
-The Benchmarks Game cases share one `benchreal.lua` compile (20 ms).
+Total: native **571 ms**, GoogiVM **20,137 ms** — **35.3x**.
+The Benchmarks Game cases share one `benchreal.lua` compile (21 ms).
 
 ### LuaJIT, JIT off (game profile)
 
 | Workload | Native exec | VM exec | Ratio |
 |---|---:|---:|---:|
-| nbody | 34 | 909 | 26.7x |
-| spectral-norm | 77 | 1080 | 14.0x |
-| mandelbrot | 13 | 429 | 33.0x |
-| binary-trees | 7 | 177 | 25.3x |
-| fannkuch-redux | 1 | 31 | 31.0x |
-| pidigits | 1 | 27 | 27.0x |
-| fasta | 8 | 209 | 26.1x |
-| k-nucleotide | 1 | 22 | 22.0x |
-| reverse-complement | 2 | 24 | 12.0x |
-| regex-redux | 1 | 4 | 4.0x |
-| micro-sieve-100k | 2 | 34 | 17.0x |
-| micro-fib-30 | 32 | 1293 | 40.4x |
-| micro-closures-1m | 8 | 497 | 62.1x |
-| micro-float-5m | 30 | 1185 | 39.5x |
+| nbody | 35 | 966 | 27.6x |
+| spectral-norm | 79 | 1126 | 14.3x |
+| mandelbrot | 13 | 448 | 34.5x |
+| binary-trees | 7 | 204 | 29.1x |
+| fannkuch-redux | 2 | 37 | 18.5x |
+| pidigits | 1 | 29 | 29.0x |
+| fasta | 9 | 226 | 25.1x |
+| k-nucleotide | 1 | 24 | 24.0x |
+| reverse-complement | 2 | 27 | 13.5x |
+| regex-redux | 2 | 6 | 3.0x |
+| micro-sieve-100k | 2 | 35 | 17.5x |
+| micro-fib-30 | 32 | 1657 | 51.8x |
+| micro-closures-1m | 8 | 562 | 70.3x |
+| micro-float-5m | 30 | 1211 | 40.4x |
 
-Total: native **217 ms**, GoogiVM **5921 ms** — **27.3x**.
-The VM compile time is 9 ms for `benchreal.lua` and ≤1 ms per microbenchmark.
+Total: native **223 ms**, GoogiVM **6,558 ms** — **29.4x**.
+The VM compile time is 10 ms for `benchreal.lua` and ≤1 ms per microbenchmark.
 
 ### MIPS (guest dispatches per second)
 
@@ -173,13 +173,18 @@ an instrumented VM, divided by the uninstrumented time):
 
 | Microbenchmark | Dispatches | Clean ms | Mdispatches/s |
 |---|---:|---:|---:|
-| sieve 100k | 604,296 | 36 | 16.8 |
-| `fib(30)` | 18,847,766 | 1365 | 13.8 |
-| 1M closure upvalues | 9,000,021 | 539 | 16.7 |
-| 5M float iterations | 25,000,010 | 1203 | 20.8 |
+| sieve 100k | 614,022 | 35 | 17.5 |
+| `fib(30)` | 18,847,766 | 1582 | 11.9 |
+| 1M closure upvalues | 9,000,022 | 559 | 16.1 |
+| 5M float iterations | 25,000,011 | 1195 | 20.9 |
 
-So the VM currently runs at roughly **14–21 million guest dispatches per
-second** under LuaJIT with the JIT off, or about **50–70 ns per dispatch**.
+So the VM currently runs at roughly **12–21 million guest dispatches per
+second** under LuaJIT with the JIT off, or about **48–84 ns per dispatch**.
+
+FiOne is not part of this pipeline: it consumes `luac5.1` bytecode and needs
+the `bit` library, so it cannot run on PUC 5.1, and its "compile" column would
+measure spawning `luac51` rather than compiling. The side-by-side
+native/GoogiVM/FiOne comparison is in [`BENCHMARKS.md`](BENCHMARKS.md).
 
 ---
 
