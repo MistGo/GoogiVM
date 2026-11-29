@@ -441,11 +441,8 @@ if not fione then
 end
 
 local text = table.concat(out, "\n") .. "\n"
-local md_path = OUT_DIR .. "/" .. label .. ".md"
 local csv_path = OUT_DIR .. "/" .. label .. ".csv"
-local fh = assert(io.open(md_path, "wb")); fh:write(text); fh:close()
-fh = assert(io.open(csv_path, "wb")); fh:write(table.concat(csv, "\n") .. "\n"); fh:close()
+local fh = assert(io.open(csv_path, "wb")); fh:write(table.concat(csv, "\n") .. "\n"); fh:close()
 
 io.write(text)
-io.write("\nwrote " .. md_path .. "\n")
-io.write("wrote " .. csv_path .. "\n")
+io.write("\nwrote " .. csv_path .. "\n")

@@ -68,9 +68,9 @@ The suite covers the distinct cost centres rather than only numeric loops:
 ```
 workloads.lua     workload definitions (Lua 5.1 source + scale + check mode)
 runner.lua        harness (compile, verify, time, emit .md + .csv)
-report.lua        merge several runs into one REPORT.md
+report.lua        merge several runs into BENCHMARKS.md (repo root)
 run_all.ps1       run all three modes sequentially on Windows
-results/          generated .md, .csv and REPORT.md
+results/          generated .csv (raw data for report.lua)
 ```
 
 ## Adding a competitor

@@ -112,7 +112,7 @@ end
 --------------------------------------------------------------------------------
 
 -- benchreal.lua is a guest chunk; cut its driver and return the CASES table.
-local benchreal_src = assert(read_file(ROOT .. "/benchmarks/benchreal.lua"))
+local benchreal_src = assert(read_file(HERE .. "/benchreal.lua"))
 do
   local cut = benchreal_src:find("if type(print)", 1, true)
   assert(cut, "benchreal.lua driver marker not found")

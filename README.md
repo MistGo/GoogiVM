@@ -172,114 +172,27 @@ library":
 If you need bit-identical behavior, run the same host version everywhere;
 GoogiVM does not ship a second standard library.
 
-## Performance Benchmarks
+## Performance benchmarks
 
-### 50-Case Head-to-Head Suite (`BENCHMARK_50.md`)
+The full comparison lives in [`BENCHMARKS.md`](BENCHMARKS.md): native LuaJIT
+(JIT on and off), GoogiVM and FiOne side by side, plus a Lua 5.4 portability
+table. It is produced by the breadth suite in
+[`benchmarks/unified/`](benchmarks/unified/README.md) (24 workloads covering
+arithmetic, memory, calls, closures, tables, strings, metatables, varargs,
+sorting and allocation) and the Benchmarks Game pipeline in
+[`benchmarks/pipeline/`](benchmarks/pipeline/README.md).
 
-Across 50 diverse microbenchmarks comparing **GoogiVM** against upstream **FiOne** (`SovereignSatellite/FiOne` running precompiled `luac5.1` bytecode). Every figure below is the **median of 10 measured iterations per case**, after 3 warm-up iterations, on the same machine:
+Correctness results (official Lua 5.1 suite, fixed bugs, remaining host
+limitations) and the measured bottlenecks are in [`VALIDATION.md`](VALIDATION.md).
 
-- **46 wins**, **2 losses**, **2 near-ties** (within 5%).
-- **6.58x faster by total median execution time** (`0.7927 s` vs `5.2156 s`).
-- **2.78x geometric mean speedup** across all 50 workloads.
-
-Ten samples are used instead of three because small samples are outlier-sensitive: a single sample disrupted by the OS scheduler or the garbage collector can move a mean by tens of percent. Median, trimmed mean (fastest and slowest sample dropped) and plain mean agree within a few percent on this sample — `6.58x` / `6.41x` / `6.25x` total, `2.78x` / `2.87x` / `2.92x` geometric mean — so the result is stable. Allocation-bound cases still flip between wins and losses across repeated suite runs; the `-joff` game profile below is the stable target.
-
-> **Scope note.** These 50 cases are selected microbenchmarks. The breadth suite
-> in [`benchmarks/unified/`](benchmarks/unified/README.md) deliberately includes
-> categories where FiOne remains competitive (the plain memory-array loop) and
-> where GoogiVM now leads (arithmetic, sieve, sorting, metatables, nbody, hash
-> tables, table constructors, string building). It reports per-category results
-> for LuaJIT JIT on/off and Lua 5.4. Quote that table, not a single aggregate,
-> when comparing interpreters.
-
-Absolute seconds move with host load, so they are not comparable across sessions: an earlier session measured the same code roughly 1.5x faster in absolute terms while the ratios stayed within a few percent. The ratio columns are the stable metric.
-
-Per-category median ratios:
-
-| Category | FiOne / GoogiVM | Notes |
-|---|---:|---|
-| Function calls | 7.85x - 95.50x | `method_call_100k` 7.85x, `calls_threearg_500k` 26.32x, `calls_twoarg_1m` 95.50x |
-| Closures / upvalues | 0.97x - 8.20x | `closure_upvalue_1m` 8.20x, `closures_create_100k` 0.97x, `closure_loop_capture_100k` 1.49x |
-| Recursion (incl. tail) | 0.51x - 17.02x | `recursion_fact_10` 0.51x, `tail_recursion_1000` 17.02x, `mutual_recursion_1000` 9.30x |
-| `ipairs` / `pairs` / `next` | 2.11x - 3.76x | `generic_next_100k` 2.11x, `generic_ipairs_50k` 3.76x |
-| Metatables | 9.63x | `metatable_add_100k` |
-| Only non-wins | 0.51x - 0.98x | `recursion_fact_10` 0.51x, `table_nested_50k` 0.85x, `closures_create_100k` 0.97x, `branch_and_or_100k` 0.98x |
-
-The geometric mean of **2.78x** is the honest aggregate: it is dominated by the sub-millisecond cases, which are the noisiest. The two losses and two ties are micro-timing-bound: `recursion_fact_10` and `table_nested_50k` are only a few microseconds to a few milliseconds long, while `closures_create_100k` and `branch_and_or_100k` sit at parity. Leaf-function inlining is what lifts the call-heavy cases from single digits to double digits.
-
-See [`BENCHMARK_50.md`](BENCHMARK_50.md) and [`BENCHMARK_50.csv`](BENCHMARK_50.csv) for the per-case breakdown of the same 10-sample median.
-
-### Reproducing the suite
-
-[`benchmarks/bench50_actual.lua`](benchmarks/bench50_actual.lua) regenerates both files. Run it from the repository root:
+Reproduce:
 
 ```bash
-luajit benchmarks/bench50_actual.lua <path-to-FiOne/source.lua> <dir-with-luac5.1> [work-dir]
+luajit -jon  benchmarks/unified/runner.lua luajit-jit-on
+luajit -joff benchmarks/unified/runner.lua luajit-jit-off
+lua          benchmarks/unified/runner.lua lua54
+luajit       benchmarks/unified/report.lua luajit-jit-on luajit-jit-off lua54
 ```
-
-It needs a [FiOne](https://github.com/SovereignSatellite/FiOne) checkout and a Lua 5.1.5 compiler, because FiOne consumes `luac5.1` bytecode. The three arguments can also come from the `FIONE_PATH`, `LUAC_DIR` and `BENCH_DIR` environment variables; the defaults are `./FiOne/source.lua`, the current directory, and `./bench50-work`.
-
-Compilation happens outside the timer, so the numbers are execution time only. The script writes `BENCHMARK_50.md`, `BENCHMARK_50.csv` and an untracked `BENCHMARK_50_raw.csv` with every individual sample to the current directory. A full run takes about two and a half minutes.
-
-A single run is a small sample, so the published figures come from **10 consecutive runs** of that command (rename each `BENCHMARK_50.csv` to `run1.csv` … `run10.csv`), aggregated with [`benchmarks/median_report.lua`](benchmarks/median_report.lua):
-
-```bash
-luajit benchmarks/median_report.lua run1.csv … run10.csv
-```
-
-It takes the per-case median across runs, reports wins/losses/ties on a 5% tie band, the geometric mean, and writes the aggregated `BENCHMARK_50.md` and `BENCHMARK_50.csv`. Never run two suites at the same time — the CPU contention makes the numbers meaningless.
-
-Note that this suite runs under **LuaJIT with the JIT enabled**. That is the right profile for comparing two interpreters on equal terms, but it is not the profile GoogiVM runs in inside Scrap Mechanic, where the JIT never compiles the VM's own dispatch loop. The real-world section below reports both the local `-joff` proxy and the actual in-game results.
-
-### Real-world suite (local and in-game)
-
-[`benchmarks/benchreal.lua`](benchmarks/benchreal.lua) runs 16 full workloads adapted from [The Computer Language Benchmarks Game](https://benchmarksgame-team.pages.debian.net/benchmarksgame/) — `nbody`, `spectral-norm`, `mandelbrot`, `binary-trees`, `fannkuch-redux`, `pidigits`, `fasta`, `k-nucleotide`, `sieve`, `queens`, `matmul`, `quicksort`, `wordfreq`, `oop`, `jsonencode`, `hanoi`. These are complete programs rather than microbenchmarks, so they are much closer to what a computer program in a mod actually does. Every case returns a value that is checked against a known expectation, so a wrong result is reported instead of silently timed.
-
-#### Local reference (LuaJIT, one machine)
-
-```bash
-luajit -joff benchmarks/benchreal.lua      # local game-profile proxy
-luajit benchmarks/benchreal.lua            # JIT profile
-```
-
-Medians of three runs, seconds:
-
-| Engine | Total |
-|---|---:|
-| Native PUC Lua 5.1 (reference only) | 0.467 |
-| **GoogiVM, JIT enabled** | **1.351** |
-| **GoogiVM, `-joff` (local game-profile proxy)** | **3.862** |
-| Upstream FiOne, `-joff` | 7.938 |
-
-Against FiOne that is **5.88x** with the JIT on and **2.06x** with the JIT off. The `-joff` figure is a local proxy, not the final game number: with the JIT, GoogiVM's dispatch loop becomes machine code; with `-joff` every VM instruction costs a host interpreter dispatch, while FiOne — already a pure interpreter — is less affected by the flag. The actual in-game result is higher.
-
-#### In-game (Scrap Mechanic, `SCALE=1`)
-
-Measured inside ScrapComputers computers with the same 16-task suite; each VM ran in the same world. Times are seconds.
-
-| Suite | Cases | GoogiVM | ScrapComputers VM | SComputers VM | Googi vs SC | Googi vs S |
-|---|---:|---:|---:|---:|---:|---:|
-| **16 real-world, full** | 16 | **4.063** | 12.096 | —* | **2.98x** | — |
-| **16 real-world, common** | 15 | **3.830** | 11.430 | 9.606 | **2.98x** | **2.51x** |
-| **50 micro, full** | 50 | **2.6849** | 10.1501 | 7.6978** | **3.78x** | **≈2.87x** |
-
-\* SComputers' 16-task log contains 15 tasks because `oop` is missing. If `oop` is estimated at the ScrapComputers time of 0.666 s, the full total is ≈10.27 s and the ratio is ≈2.53x; this is an estimate, not a measurement.
-
-\** SComputers' 50-case run has 49/50 timed: `metatable_add_100k` fails because SComputers' `setmetatable` returns `nil` instead of the table, which is a sandbox limitation rather than a VM bug. On the 49 common cases the ratio is ≈2.94x. The GoogiVM and ScrapComputers 50-case runs used `SAMPLES=2`; SComputers used `SAMPLES=5`.
-
-ScrapComputers' `wordfreq` result was wrong (`20050000` instead of `19050000`); GoogiVM and SComputers returned the expected value.
-
-Against ScrapComputers the 16-task split is **9 wins, 5 losses, 2 ties**: GoogiVM wins `spectral-norm` 6.96x, `hanoi` 3.88x, `oop` 2.86x, `binary-trees` 2.70x, `jsonencode` 2.37x, `fasta` 1.83x, `sieve` 1.29x, `nbody` 1.24x and `matmul` 1.12x; `mandelbrot` (1.02x) and `quicksort` (0.98x) are ties; the remaining five are losses (`fannkuch-redux` 0.72x, `pidigits` 0.75x, `k-nucleotide` 0.70x, `queens` 0.90x, `wordfreq` 0.75x).
-
-The 50-case micro suite is call-heavy: **3.78x** total against ScrapComputers, but the geometric mean is about **1.7x**, and without the three call-heavy cases the ratio is about **1.94x**. The 16-task real-world suite is the headline game number.
-
----
-
-### ScrapComputers library benchmark
-
-[`benchmarks/benchsc.lua`](benchmarks/benchsc.lua) has two halves. The first is the classic **synthetic suite** borrowed from the 50-case head-to-head run — naive `fib`, plain calls, closure creation, upvalues, varargs, tail recursion, metatable adds, table reads/writes and constructors, `while`/`repeat`, branch and `and`/`or` chains, `loop break`, multi-assignment, concatenation, `ipairs`, `pairs`, prime counting — so a single run measures the interpreter itself. The second half measures the heavy pure-Lua libraries that ship with ScrapComputers and that computer programs actually call: AES-256 (CBC and ECB), SHA-256, MD5, Base64, Base91, LZ4, JSON encoding, QR-Code generation, the syntax highlighter, bit streams and vector maths. Everything runs inside the computer's own VM, so the times include interpreter overhead.
-
-Paste it into a computer's `Main.lua` and run it. Each library is looked up as a plain global (`aes256`), under the documented `sc.*` namespace (`sc.aes256`), or in the addon registry (`sm.scrapcomputers.aes256`), so the same file also works in other computer mods that expose the ScrapComputers addon API. Libraries that the environment does not expose are skipped, so the file also runs on a plain Lua host as a harness smoke test. The `SCALE` constant at the top multiplies every workload size.
 
 ## Architecture Overview
 
@@ -326,19 +239,16 @@ See [`tests/README.md`](tests/README.md) for a description of all 17 test module
 
 ```text
 custom_loadstring_full.lua   # GoogiVM (compiler, optimizer, and VM in one file)
-README.md                    # Project overview, API, and benchmark summary
+README.md                    # Project overview and API
+BENCHMARKS.md                # Native vs GoogiVM vs FiOne (JIT on/off)
+VALIDATION.md                # Official Lua 5.1 suite results and analysis
 TECHNICAL.md                 # Internal architecture and opcode reference
-BENCHMARK_50.md              # 50-case benchmark report (GoogiVM vs FiOne)
-BENCHMARK_50.csv             # Per-case medians, bests and repetition counts
-benchmarks/                  # Benchmark harnesses (50-case, real-world, ScrapComputers, median aggregator)
-benchmarks/unified/          # Breadth suite: native vs GoogiVM, JIT on/off, Lua 5.4
-benchmarks/official/         # Official PUC-Rio Lua 5.1 test-suite runner
-benchmarks/pipeline/         # Benchmarks Game + microbenchmarks, compile/exec/memory, MIPS
-VALIDATION.md                # Correctness suite results and performance pipeline report
-PERF_ROADMAP.md              # Measured weak spots and prioritised optimisation plan
+AGENTS.md                    # Guidelines and invariants for AI coding agents
+benchmarks/unified/          # 24-workload breadth suite
+benchmarks/pipeline/         # Benchmarks Game + microbenchmarks, MIPS
+benchmarks/official/         # Official PUC-Rio Lua 5.1 suite runner
 run_all_tests.lua            # Automated test runner
 tests/                       # 17 test modules + test suite documentation
-AGENTS.md                    # Guidelines and invariants for AI coding agents
 LICENSE                      # MIT License
 ```
 

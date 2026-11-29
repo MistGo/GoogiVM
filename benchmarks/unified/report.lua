@@ -1,16 +1,18 @@
--- Merge several unified-benchmark runs into one REPORT.md.
+-- Merge the unified-benchmark CSV runs into BENCHMARKS.md.
 --
 -- Usage:
---   lua benchmarks/unified/report.lua luajit-jit-on luajit-jit-off lua54
+--   luajit benchmarks/unified/report.lua luajit-jit-on luajit-jit-off lua54
 --
--- Reads benchmarks/unified/results/<label>.csv (long format: one row per
--- engine and workload) and writes benchmarks/unified/results/REPORT.md.
+-- The main table puts native, GoogiVM and FiOne side by side with LuaJIT JIT on
+-- and off. A second table covers the Lua 5.4 portability reference. Raw data
+-- stays in benchmarks/unified/results/*.csv.
 
 local function dirname(p)
   return (p:match("^(.*)[/\\][^/\\]*$")) or "."
 end
 
 local HERE = dirname(arg and arg[0] or ".")
+local ROOT = HERE .. "/../.."
 local RESULTS = HERE .. "/results"
 
 local function split(line)
@@ -21,18 +23,11 @@ local function split(line)
   return out
 end
 
-local function engine_label(key, host)
-  if key == "native" then return "Native (" .. host .. ")" end
-  if key == "googi" then return "GoogiVM" end
-  if key == "fione" then return "FiOne" end
-  return key
-end
-
 local function read_csv(path)
   local fh = io.open(path, "rb")
   if not fh then return nil end
   local header
-  local run = { engines = {}, engine_order = {}, rows = {}, row_order = {} }
+  local run = { rows = {}, order = {}, engines = {} }
   for line in fh:lines() do
     if not header then
       header = split(line)
@@ -45,29 +40,18 @@ local function read_csv(path)
       run.jit = f.jit
       if not run.rows[f.workload] then
         run.rows[f.workload] = {
-          id = f.workload, category = f.category, n = tonumber(f.n) or 0, engines = {},
+          id = f.workload, category = f.category, engines = {},
         }
-        run.row_order[#run.row_order + 1] = f.workload
+        run.order[#run.order + 1] = f.workload
       end
-      local e = run.rows[f.workload].engines
-      e[f.engine] = {
+      run.rows[f.workload].engines[f.engine] = {
         ms = tonumber(f.ms) or -1,
-        compile = tonumber(f.compile_us) or -1,
         ratio = tonumber(f.ratio) or -1,
-        ok = f.ok == "true",
       }
-      if not run.engines[f.engine] then
-        run.engines[f.engine] = true
-        run.engine_order[#run.engine_order + 1] = f.engine
-      end
+      run.engines[f.engine] = true
     end
   end
   fh:close()
-  -- native, then googi, then the rest
-  local rank = { native = 1, googi = 2 }
-  table.sort(run.engine_order, function(a, b)
-    return (rank[a] or 10) < (rank[b] or 10)
-  end)
   return run
 end
 
@@ -76,125 +60,139 @@ local function fmt(x, digits)
   return string.format("%." .. (digits or 3) .. "f", x)
 end
 
+local function cell(run, workload, engine)
+  if not run then return "n/a" end
+  local row = run.rows[workload]
+  local e = row and row.engines[engine]
+  if not e or e.ms < 0 then return "n/a" end
+  if engine == "native" then return fmt(e.ms) end
+  return fmt(e.ms) .. " (" .. fmt(e.ratio, 2) .. "x)"
+end
+
 local labels = {}
 for i = 1, #arg do labels[#labels + 1] = arg[i] end
 if #labels == 0 then
   labels = { "luajit-jit-on", "luajit-jit-off", "lua54" }
 end
 
-local runs = {}
+local by_label = {}
 for _, label in ipairs(labels) do
-  local run = read_csv(RESULTS .. "/" .. label .. ".csv")
-  if run then
-    runs[#runs + 1] = run
-  else
-    io.stderr:write("missing " .. RESULTS .. "/" .. label .. ".csv\n")
-  end
+  by_label[label] = read_csv(RESULTS .. "/" .. label .. ".csv")
 end
-if #runs == 0 then
-  io.stderr:write("no runs found\n")
-  os.exit(1)
-end
+
+local on = by_label["luajit-jit-on"]
+local off = by_label["luajit-jit-off"]
+local lua54 = by_label["lua54"]
 
 local out = {}
 local function emit(s) out[#out + 1] = s end
 
-emit("# GoogiVM unified benchmark report")
+emit("# GoogiVM benchmarks")
 emit("")
-emit("Generated " .. os.date("%Y-%m-%d %H:%M") .. ". Times in milliseconds; lower is better.")
-emit("`X/Native` is the ratio of medians (1.00x = parity).")
+emit("Generated " .. os.date("%Y-%m-%d %H:%M") ..
+  ". Times in milliseconds (lower is better); the parenthesised value is the")
+emit("ratio to the native host on the same row. Raw data: `benchmarks/unified/results/*.csv`.")
 emit("")
-
---------------------------------------------------------------------------------
--- Summary
---------------------------------------------------------------------------------
-
-emit("## Summary")
+emit("## Native vs GoogiVM vs FiOne (LuaJIT 2.1)")
 emit("")
-emit("| Run | Engine | Total ms | Geomean ratio | Worst ratio |")
-emit("|---|---|---:|---:|---:|")
-for _, run in ipairs(runs) do
-  for _, key in ipairs(run.engine_order) do
-    local total, sumlog, count = 0, 0, 0
-    local worst, worst_id = -1, "-"
-    for _, id in ipairs(run.row_order) do
-      local e = run.rows[id].engines[key]
-      if e and e.ms >= 0 then
-        total = total + e.ms
-        if key ~= "native" and e.ratio > 0 then
-          sumlog = sumlog + math.log(e.ratio)
-          count = count + 1
-          if e.ratio > worst then worst, worst_id = e.ratio, id end
+emit("| Workload | Category | Native on | GoogiVM on | FiOne on | Native off | GoogiVM off | FiOne off |")
+emit("|---|---|---:|---:|---:|---:|---:|---:|")
+if on or off then
+  local order, seen = {}, {}
+  for _, run in ipairs({ on, off }) do
+    if run then
+      for _, id in ipairs(run.order) do
+        if not seen[id] then
+          seen[id] = true
+          order[#order + 1] = id
         end
       end
     end
-    local gm = count > 0 and math.exp(sumlog / count) or -1
-    local worst_text = "-"
-    if worst > 0 then worst_text = fmt(worst, 2) .. "x (" .. worst_id .. ")" end
-    emit(string.format("| %s | %s | %.3f | %s | %s |",
-      run.label, engine_label(key, run.host), total,
-      (gm > 0) and (fmt(gm, 2) .. "x") or "-", worst_text))
+  end
+  for _, id in ipairs(order) do
+    local row = (on and on.rows[id]) or (off and off.rows[id])
+    emit(string.format("| %s | %s | %s | %s | %s | %s | %s | %s |",
+      id, row.category,
+      cell(on, id, "native"), cell(on, id, "googi"), cell(on, id, "fione"),
+      cell(off, id, "native"), cell(off, id, "googi"), cell(off, id, "fione")))
   end
 end
 emit("")
 
---------------------------------------------------------------------------------
--- Per-run tables
---------------------------------------------------------------------------------
-
-for _, run in ipairs(runs) do
-  emit("## " .. run.label)
-  emit("")
-  emit("Host: **" .. run.host .. "**  JIT: **" .. run.jit .. "**")
-  emit("")
-
-  local head = { "| Workload | Category |" }
-  local sep = { "|---|---|" }
-  for _, key in ipairs(run.engine_order) do
-    head[#head + 1] = " " .. engine_label(key, run.host) .. " ms |"
-    sep[#sep + 1] = "---:|"
+emit("## Lua 5.4 (portability reference)")
+emit("")
+emit("| Workload | Category | Native | GoogiVM | Googi/Native |")
+emit("|---|---|---:|---:|---:|")
+if lua54 then
+  for _, id in ipairs(lua54.order) do
+    local row = lua54.rows[id]
+    emit(string.format("| %s | %s | %s | %s | %s |",
+      id, row.category,
+      cell(lua54, id, "native"), cell(lua54, id, "googi"),
+      (row.engines.googi and row.engines.googi.ratio > 0)
+        and (fmt(row.engines.googi.ratio, 2) .. "x") or "n/a"))
   end
-  for i = 2, #run.engine_order do
-    head[#head + 1] = " " .. engine_label(run.engine_order[i], run.host) .. "/Native |"
-    sep[#sep + 1] = "---:|"
-  end
-  emit(table.concat(head))
-  emit(table.concat(sep))
-
-  for _, id in ipairs(run.row_order) do
-    local row = run.rows[id]
-    local line = { "| " .. row.id .. " | " .. row.category .. " |" }
-    for _, key in ipairs(run.engine_order) do
-      line[#line + 1] = " " .. fmt(row.engines[key] and row.engines[key].ms) .. " |"
-    end
-    for i = 2, #run.engine_order do
-      local e = row.engines[run.engine_order[i]]
-      line[#line + 1] = " " .. ((e and e.ratio > 0) and (fmt(e.ratio, 2) .. "x") or "n/a") .. " |"
-    end
-    emit(table.concat(line))
-  end
-  emit("")
-
-  local sorted = {}
-  for _, id in ipairs(run.row_order) do
-    local e = run.rows[id].engines.googi
-    if e and e.ratio > 0 then
-      sorted[#sorted + 1] = { id = id, ratio = e.ratio }
-    end
-  end
-  table.sort(sorted, function(a, b) return a.ratio > b.ratio end)
-  emit("Worst five Googi/Native ratios:")
-  emit("")
-  emit("| Workload | Ratio |")
-  emit("|---|---:|")
-  for i = 1, math.min(5, #sorted) do
-    emit(string.format("| %s | %s |", sorted[i].id, fmt(sorted[i].ratio, 2) .. "x"))
-  end
-  emit("")
 end
+emit("")
+
+emit("## Totals")
+emit("")
+emit("| Run | Engine | Total ms | Geomean ratio | Worst ratio |")
+emit("|---|---|---:|---:|---:|")
+for _, label in ipairs(labels) do
+  local run = by_label[label]
+  if run then
+    local engines = { "native", "googi", "fione" }
+    for _, key in ipairs(engines) do
+      if run.engines[key] then
+        local total, sumlog, count = 0, 0, 0
+        local worst, worst_id = -1, "-"
+        for _, id in ipairs(run.order) do
+          local e = run.rows[id].engines[key]
+          if e and e.ms >= 0 then
+            total = total + e.ms
+            if key ~= "native" and e.ratio > 0 then
+              sumlog = sumlog + math.log(e.ratio)
+              count = count + 1
+              if e.ratio > worst then worst, worst_id = e.ratio, id end
+            end
+          end
+        end
+        local gm = count > 0 and math.exp(sumlog / count) or -1
+        emit(string.format("| %s | %s | %.3f | %s | %s |",
+          label, key, total,
+          (gm > 0) and (fmt(gm, 2) .. "x") or "-",
+          (worst > 0) and (fmt(worst, 2) .. "x (" .. worst_id .. ")") or "-"))
+      end
+    end
+  end
+end
+emit("")
+
+emit("## Method")
+emit("")
+emit("- Same source, compiled natively (`load`/`loadstring`) or with")
+emit("  `custom_loadstring`; compilation is measured separately and excluded")
+emit("  from the execution timer.")
+emit("- Warm-up, then the median of the timed samples; the harness calibrates a")
+emit("  repetition count until one batch is at least ~5 ms.")
+emit("- Every engine must return the same result before a timing is accepted.")
+emit("- FiOne consumes `luac5.1` bytecode and needs `FIONE_PATH` + `LUAC51`; it")
+emit("  runs under LuaJIT only (`bit` library). `tail_recursion` is not supported")
+emit("  by FiOne and is reported as `n/a`.")
+emit("")
+emit("Reproduce:")
+emit("")
+emit("```powershell")
+emit("luajit -jon  benchmarks/unified/runner.lua luajit-jit-on")
+emit("luajit -joff benchmarks/unified/runner.lua luajit-jit-off")
+emit("lua          benchmarks/unified/runner.lua lua54")
+emit("luajit       benchmarks/unified/report.lua luajit-jit-on luajit-jit-off lua54")
+emit("```")
+emit("")
 
 local text = table.concat(out, "\n") .. "\n"
-local path = RESULTS .. "/REPORT.md"
+local path = ROOT .. "/BENCHMARKS.md"
 local fh = assert(io.open(path, "wb"))
 fh:write(text)
 fh:close()
