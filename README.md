@@ -180,7 +180,9 @@ table. It is produced by the breadth suite in
 [`benchmarks/unified/`](benchmarks/unified/README.md) (24 workloads covering
 arithmetic, memory, calls, closures, tables, strings, metatables, varargs,
 sorting and allocation) and the Benchmarks Game pipeline in
-[`benchmarks/pipeline/`](benchmarks/pipeline/README.md).
+[`benchmarks/pipeline/`](benchmarks/pipeline/README.md). Real in-game results
+(Scrap Mechanic: GoogiVM vs ScrapComputers VM vs SComputers VM, JIT on/off)
+and the 50-case suite are in [`benchmarks/ingame/`](benchmarks/ingame/README.md).
 
 Correctness results (the 16 language modules of the official Lua 5.1 suite,
 all green on PUC 5.1) and the measured bottlenecks are in
@@ -258,6 +260,7 @@ AGENTS.md                    # Guidelines and invariants for AI coding agents
 benchmarks/unified/          # 24-workload breadth suite
 benchmarks/pipeline/         # Benchmarks Game + microbenchmarks, MIPS
 benchmarks/official/         # Official PUC-Rio Lua 5.1 suite runner
+benchmarks/ingame/           # Scrap Mechanic results (3 VMs, JIT on/off)
 run_all_tests.lua            # Automated test runner
 tests/                       # 17 test modules + test suite documentation
 LICENSE                      # MIT License

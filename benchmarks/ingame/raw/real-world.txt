@@ -1,0 +1,119 @@
+22:53:16 (10044/16687) [Logic Task:15300] [Lua] [SC]: == real-world suite GoogiVM | JIT On (SCALE=1) ==
+22:53:16 (10044/16687) [Logic Task:15300] [Lua] [SC]: nbody              0.3370 s  -169071265     OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: spectral-norm      0.2540 s  1274223937     OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: mandelbrot         0.1750 s  15909          OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: binary-trees       0.1090 s  129712         OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: fannkuch-redux     0.0180 s  16000501       OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: pidigits           0.0160 s  100023293      OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: fasta              0.1300 s  100000536      OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: k-nucleotide       0.0160 s  5000           OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: sieve              0.0840 s  25997          OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: queens             0.0040 s  92             OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: matmul             0.0350 s  1615555365     OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: quicksort          0.1250 s  139966         OK
+22:53:17 (10044/16687) [Logic Task:15300] [Lua] [SC]: wordfreq           0.0130 s  19050000       OK
+22:53:18 (10044/16687) [Logic Task:15300] [Lua] [SC]: oop                0.3210 s  46798426479    OK
+22:53:18 (10044/16687) [Logic Task:15300] [Lua] [SC]: jsonencode         0.1960 s  119            OK
+22:53:18 (10044/16687) [Logic Task:15300] [Lua] [SC]: hanoi              0.0440 s  65535          OK
+22:53:18 (10044/16687) [Logic Task:15300] [Lua] [SC]: --------------------------------
+22:53:18 (10044/16687) [Logic Task:15300] [Lua] [SC]: Total measured time: 1.8770 s, mismatches: 0
+
+22:53:27 (10408/17366) [Logic Task:14416] [Lua] [SC]: == real-world suite ScrapComputers VM | JIT On (SCALE=1) ==
+22:53:28 (10408/17366) [Logic Task:14416] [Lua] [SC]: nbody              0.6780 s  -169071265     OK
+22:53:34 (10408/17366) [Logic Task:14416] [Lua] [SC]: spectral-norm      6.4700 s  1274223937     OK
+22:53:34 (10408/17366) [Logic Task:14416] [Lua] [SC]: mandelbrot         0.2250 s  15909          OK
+22:53:35 (10408/17366) [Logic Task:14416] [Lua] [SC]: binary-trees       0.5780 s  129712         OK
+22:53:35 (10408/17366) [Logic Task:14416] [Lua] [SC]: fannkuch-redux     0.0140 s  16000501       OK
+22:53:35 (10408/17366) [Logic Task:14416] [Lua] [SC]: pidigits           0.0110 s  100023293      OK
+22:53:35 (10408/17366) [Logic Task:14416] [Lua] [SC]: fasta              0.2660 s  100000536      OK
+22:53:35 (10408/17366) [Logic Task:14416] [Lua] [SC]: k-nucleotide       0.0160 s  5000           OK
+22:53:35 (10408/17366) [Logic Task:14416] [Lua] [SC]: sieve              0.1030 s  25997          OK
+22:53:35 (10408/17366) [Logic Task:14416] [Lua] [SC]: queens             0.0120 s  92             OK
+22:53:36 (10408/17366) [Logic Task:14416] [Lua] [SC]: matmul             0.0790 s  1615555365     OK
+22:53:36 (10408/17366) [Logic Task:14416] [Lua] [SC]: quicksort          0.1530 s  139966         OK
+22:53:36 (10408/17366) [Logic Task:14416] [Lua] [SC]: wordfreq           0.0140 s  20050000       MISMATCH got 20050000 want 19050000
+22:53:36 (10408/17366) [Logic Task:14416] [Lua] [SC]: oop                0.7100 s  46798426479    OK
+22:53:37 (10408/17366) [Logic Task:14416] [Lua] [SC]: jsonencode         0.4280 s  119            OK
+22:53:37 (10408/17366) [Logic Task:14416] [Lua] [SC]: hanoi              0.2730 s  65535          OK
+22:53:37 (10408/17366) [Logic Task:14416] [Lua] [SC]: --------------------------------
+22:53:37 (10408/17366) [Logic Task:14416] [Lua] [SC]: Total measured time: 10.0300 s, mismatches: 1
+
+23:02:09 (727/2777) [Logic Task:16332] [Lua] [SC]: == real-world suite (SCALE=1) GoogiVM | JIT Off ==
+23:02:10 (727/2777) [Logic Task:16332] [Lua] [SC]: nbody              0.9790 s  -169071265     OK
+23:02:11 (727/2777) [Logic Task:16332] [Lua] [SC]: spectral-norm      1.1240 s  1274223937     OK
+23:02:12 (727/2777) [Logic Task:16332] [Lua] [SC]: mandelbrot         0.4850 s  15909          OK
+23:02:12 (727/2777) [Logic Task:16332] [Lua] [SC]: binary-trees       0.2250 s  129712         OK
+23:02:12 (727/2777) [Logic Task:16332] [Lua] [SC]: fannkuch-redux     0.0390 s  16000501       OK
+23:02:12 (727/2777) [Logic Task:16332] [Lua] [SC]: pidigits           0.0360 s  100023293      OK
+23:02:12 (727/2777) [Logic Task:16332] [Lua] [SC]: fasta              0.2350 s  100000536      OK
+23:02:12 (727/2777) [Logic Task:16332] [Lua] [SC]: k-nucleotide       0.0240 s  5000           OK
+23:02:12 (727/2777) [Logic Task:16332] [Lua] [SC]: sieve              0.1260 s  25997          OK
+23:02:12 (727/2777) [Logic Task:16332] [Lua] [SC]: queens             0.0100 s  92             OK
+23:02:13 (727/2777) [Logic Task:16332] [Lua] [SC]: matmul             0.1210 s  1615555365     OK
+23:02:13 (727/2777) [Logic Task:16332] [Lua] [SC]: quicksort          0.3250 s  139966         OK
+23:02:13 (727/2777) [Logic Task:16332] [Lua] [SC]: wordfreq           0.0360 s  19050000       OK
+23:02:13 (727/2777) [Logic Task:16332] [Lua] [SC]: oop                0.4270 s  46798426479    OK
+23:02:14 (727/2777) [Logic Task:16332] [Lua] [SC]: jsonencode         0.2860 s  119            OK
+23:02:14 (727/2777) [Logic Task:16332] [Lua] [SC]: hanoi              0.0960 s  65535          OK
+23:02:14 (727/2777) [Logic Task:16332] [Lua] [SC]: --------------------------------
+23:02:14 (727/2777) [Logic Task:16332] [Lua] [SC]: Total measured time: 4.5740 s, mismatches: 0
+
+23:01:50 (517/2394) [Logic Task:19796] [Lua] [SC]: == real-world suite (SCALE=1) ScrapComputers VM | JIT OFF ==
+23:01:51 (517/2394) [Logic Task:19796] [Lua] [SC]: nbody              1.2960 s  -169071265     OK
+23:02:00 (517/2394) [Logic Task:19796] [Lua] [SC]: spectral-norm      8.7260 s  1274223937     OK
+23:02:00 (517/2394) [Logic Task:19796] [Lua] [SC]: mandelbrot         0.5360 s  15909          OK
+23:02:01 (517/2394) [Logic Task:19796] [Lua] [SC]: binary-trees       0.8060 s  129712         OK
+23:02:01 (517/2394) [Logic Task:19796] [Lua] [SC]: fannkuch-redux     0.0340 s  16000501       OK
+23:02:01 (517/2394) [Logic Task:19796] [Lua] [SC]: pidigits           0.0260 s  100023293      OK
+23:02:02 (517/2394) [Logic Task:19796] [Lua] [SC]: fasta              0.3740 s  100000536      OK
+23:02:02 (517/2394) [Logic Task:19796] [Lua] [SC]: k-nucleotide       0.0260 s  5000           OK
+23:02:02 (517/2394) [Logic Task:19796] [Lua] [SC]: sieve              0.1560 s  25997          OK
+23:02:02 (517/2394) [Logic Task:19796] [Lua] [SC]: queens             0.0160 s  92             OK
+23:02:02 (517/2394) [Logic Task:19796] [Lua] [SC]: matmul             0.1530 s  1615555365     OK
+23:02:02 (517/2394) [Logic Task:19796] [Lua] [SC]: quicksort          0.2780 s  139966         OK
+23:02:02 (517/2394) [Logic Task:19796] [Lua] [SC]: wordfreq           0.0270 s  20050000       MISMATCH got 20050000 want 19050000
+23:02:03 (517/2394) [Logic Task:19796] [Lua] [SC]: oop                0.7770 s  46798426479    OK
+23:02:04 (517/2394) [Logic Task:19796] [Lua] [SC]: jsonencode         0.5320 s  119            OK
+23:02:04 (517/2394) [Logic Task:19796] [Lua] [SC]: hanoi              0.3170 s  65535          OK
+23:02:04 (517/2394) [Logic Task:19796] [Lua] [SC]: --------------------------------
+23:02:04 (517/2394) [Logic Task:19796] [Lua] [SC]: Total measured time: 14.0800 s,: 1
+
+23:10:59 (4290/4523) [Logic Task:9120] [Lua] == real-world suite (SCALE=1) SComputers VM | JIT On  ==
+23:10:59 (4290/4523) [Logic Task:9120] [Lua] nbody              0.4670 s  -169071265     OK
+23:11:03 (4290/4523) [Logic Task:9120] [Lua] spectral-norm      4.0870 s  1274223937     OK
+23:11:03 (4290/4523) [Logic Task:9120] [Lua] mandelbrot         0.1250 s  15909          OK
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] binary-trees       0.4370 s  129712         OK
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] fannkuch-redux     0.0100 s  16000501       OK
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] pidigits           0.0090 s  100023293      OK
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] fasta              0.1240 s  100000536      OK
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] k-nucleotide       0.0100 s  5000           OK
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] sieve              0.0740 s  25997          OK
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] queens             0.0120 s  92             OK
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] matmul             0.0630 s  1615555365     OK
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] quicksort          0.1030 s  139966         OK
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] wordfreq           0.0090 s  19050000       OK
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] oop                0.0000 s  0              MISMATCH got 0 want 46798426479
+23:11:04 (4290/4523) [Logic Task:9120] [Lua] jsonencode         0.3380 s  119            OK
+23:11:05 (4290/4523) [Logic Task:9120] [Lua] hanoi              0.1680 s  65535          OK
+23:11:05 (4290/4523) [Logic Task:9120] [Lua] --------------------------------
+23:11:05 (4290/4523) [Logic Task:9120] [Lua] Total measured time: 6.0360 s, mismatches: 1
+
+23:08:20 (4798/28582) [Logic Task:13176] [Lua] == real-world suite (SCALE=1) SComputers VM | JIT Off ==
+23:08:21 (4798/28582) [Logic Task:13176] [Lua] nbody              1.2610 s  -169071265     OK
+23:08:27 (4798/28582) [Logic Task:13176] [Lua] spectral-norm      5.9670 s  1274223937     OK
+23:08:28 (4798/28582) [Logic Task:13176] [Lua] mandelbrot         0.4500 s  15909          OK
+23:08:28 (4798/28582) [Logic Task:13176] [Lua] binary-trees       0.4790 s  129712         OK
+23:08:28 (4798/28582) [Logic Task:13176] [Lua] fannkuch-redux     0.0290 s  16000501       OK
+23:08:28 (4798/28582) [Logic Task:13176] [Lua] pidigits           0.0200 s  100023293      OK
+23:08:28 (4798/28582) [Logic Task:13176] [Lua] fasta              0.2330 s  100000536      OK
+23:08:28 (4798/28582) [Logic Task:13176] [Lua] k-nucleotide       0.0180 s  5000           OK
+23:08:28 (4798/28582) [Logic Task:13176] [Lua] sieve              0.1330 s  25997          OK
+23:08:28 (4798/28582) [Logic Task:13176] [Lua] queens             0.0130 s  92             OK
+23:08:29 (4798/28582) [Logic Task:13176] [Lua] matmul             0.1530 s  1615555365     OK
+23:08:29 (4798/28582) [Logic Task:13176] [Lua] quicksort          0.2460 s  139966         OK
+23:08:29 (4798/28582) [Logic Task:13176] [Lua] wordfreq           0.0240 s  19050000       OK
+23:08:29 (4798/28582) [Logic Task:13176] [Lua] oop                0.0010 s  0              MISMATCH got 0 want 46798426479
+23:08:29 (4798/28582) [Logic Task:13176] [Lua] jsonencode         0.3300 s  119            OK
+23:08:29 (4798/28582) [Logic Task:13176] [Lua] hanoi              0.1980 s  65535          OK
+23:08:29 (4798/28582) [Logic Task:13176] [Lua] --------------------------------
+23:08:29 (4798/28582) [Logic Task:13176] [Lua] Total measured time: 9.5550 s, mismatches: 1
