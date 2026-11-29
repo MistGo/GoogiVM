@@ -1,0 +1,32 @@
+﻿# GoogiVM opcode profile
+
+workload             dispatches    prof ms   clean ms  Mdisp/s
+----------------------------------------------------------------
+micro-sieve-100k         604296       49.0       36.0     16.8
+    FORLOOP_SETTRUE        195    48.5%
+    FORLOOP_MOV            110    16.6%
+    JMPF                    31    16.6%
+    INDEX_RR                88    16.6%
+    ASSIGN_RK              155     1.6%
+    MOVLOCAL                52     0.0%
+micro-fib-30           18847766     1676.0     1365.0     13.8
+    RET                     34    14.3%
+    JMPF_CMP_RK            152    14.3%
+    GETUPVAL                 9    14.3%
+    MARK                    44    14.3%
+    CALLD                   33    14.3%
+    SUB_RK                  61    14.3%
+micro-closures-1m       9000021      686.0      539.0     16.7
+    GETUPVAL                 9    22.2%
+    RET                     34    11.1%
+    CALLD                   33    11.1%
+    MARK                    44    11.1%
+    GETLOCAL                 4    11.1%
+    PUSH_OP_KS             166    11.1%
+micro-float-5m         25000010     1773.0     1203.0     20.8
+    PUSH_OP_KS             166    20.0%
+    FORLOOP_MOV            110    20.0%
+    JMPF_CMP_RK            152    20.0%
+    SETLOCAL                 5    20.0%
+    MUL_RK                  63    20.0%
+    MOVLOCAL_CONST          55     0.0%

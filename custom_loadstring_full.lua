@@ -672,7 +672,11 @@ sandbox_getfenv = function(arg, caller_env, frames, fi)
     end
     if type(arg) == "number" then
         if arg == 0 then
-            return caller_env
+            if frames and frames.root_env then
+                return frames.root_env
+            end
+            local root = frames and frames[1]
+            return root and root.env or caller_env
         end
         if arg < 0 then
             error("bad argument #1 to 'getfenv' (invalid level)", 0)
@@ -844,6 +848,7 @@ run_closure = function(fn, trace, ...)
         }
     end
     frames[1] = cur
+    frames.root_env = cenv
     trace.p = p
     trace.cur = cur
     trace.frames = frames
@@ -2747,6 +2752,7 @@ run_closure = function(fn, trace, ...)
                                         end
                                         if all then
                                             local v = tconcat(S, "", start, top)
+                                            for i = start + 1, top do S[i] = nil end
                                             S[start] = v
                                             top = start
                                         else
@@ -3725,6 +3731,17 @@ local function custom_loadstring(source, env, opts)
             return nil, "option 'sourceName' must be a string"
         end
         sourceName = opts.sourceName
+    end
+
+    -- Like luaL_loadfile, ignore a leading `#` line (shebang), keeping the
+    -- line numbering intact.
+    if str_sub(source, 1, 1) == "#" then
+        local nl = str_find(source, "\n", 1, true)
+        if nl then
+            source = "\n" .. str_sub(source, nl + 1)
+        else
+            source = "\n"
+        end
     end
 
     local function compile()
@@ -6654,7 +6671,6 @@ local function custom_loadstring(source, env, opts)
                         local kreg = reserve_reg()
                         local code = fc.code
                         local bpc = key_start - 4
-                        local key_end = fc.ncode
                         local is_append =
                             bpc >= 1 and
                             code[bpc] == GETLOCAL and
@@ -6671,21 +6687,11 @@ local function custom_loadstring(source, env, opts)
                                 kind = "append", base = breg, key = kreg,
                                 key_start = key_start, key_store = key_store,
                                 base_store = base_store,
-                                base_push = bpc, local_base = code[bpc + 1],
                             }
                         end
                         local target = make_index_target(breg, kreg)
                         target.base_store = base_store
                         target.key_store = key_store
-                        if bpc >= 1 and code[bpc] == GETLOCAL then
-                            target.base_push = bpc
-                            target.base_slot = code[bpc + 1]
-                        end
-                        if key_end == key_start + 3 and
-                           code[key_start] == GETLOCAL then
-                            target.key_push = key_start
-                            target.key_slot = code[key_start + 1]
-                        end
                         return "target", target
                     end
                     emit(INDEX, 0, 0, 0)
@@ -6726,43 +6732,7 @@ local function custom_loadstring(source, env, opts)
             elseif k == "field" then
                 emit(SETFIELD, target.base, target.key, 0)
             elseif k == "index" or k == "index_fast" then
-                local code = fc.code
-                local value_long = fc.ncode - target.base_store > 7
-                local value_has_index = false
-                for p = target.base_store + 4, fc.ncode, 4 do
-                    local vop = code[p]
-                    if vop == INDEX or vop == FIELD or vop == SELF then
-                        value_has_index = true
-                        break
-                    end
-                end
-                local base_ok = target.base_push and
-                    code[target.base_push] == GETLOCAL
-                local key_ok = target.key_push and
-                    code[target.key_push] == GETLOCAL
-                -- A single-instruction value is already fused with the target
-                -- copies into SETINDEX_RR, so only use the direct registers
-                -- when the value is longer or when the key is not a simple
-                -- local (in which case that fusion cannot happen anyway).
-                -- Values that read a table keep their own fusion patterns
-                -- (for example SETINDEX_ADD_MUL_RRR).
-                if (value_long or (base_ok and not target.key_push)) and
-                   not value_has_index then
-                    local base_reg, key_reg = target.base, target.key
-                    if base_ok then
-                        code[target.base_push] = NOP
-                        code[target.base_store] = NOP
-                        base_reg = target.base_slot
-                    end
-                    if key_ok then
-                        code[target.key_push] = NOP
-                        code[target.key_store] = NOP
-                        key_reg = target.key_slot
-                    end
-                    emit(SETINDEX, base_reg, key_reg, 0)
-                else
-                    emit(SETINDEX, target.base, target.key, 0)
-                end
+                emit(SETINDEX, target.base, target.key, 0)
             elseif k == "append" then
                 local code = fc.code
                 local pure = true
@@ -6780,13 +6750,7 @@ local function custom_loadstring(source, env, opts)
                         code[p] = NOP
                     end
                     code[target.key_store] = NOP
-                    if target.local_base then
-                        code[target.base_push] = NOP
-                        code[target.base_store] = NOP
-                        emit(FOP.APPEND, target.local_base, 0, 0)
-                    else
-                        emit(FOP.APPEND, target.base, 0, 0)
-                    end
+                    emit(FOP.APPEND, target.base, 0, 0)
                 else
                     emit(SETINDEX, target.base, target.key, 0)
                 end

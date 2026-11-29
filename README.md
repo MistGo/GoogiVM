@@ -332,6 +332,9 @@ BENCHMARK_50.md              # 50-case benchmark report (GoogiVM vs FiOne)
 BENCHMARK_50.csv             # Per-case medians, bests and repetition counts
 benchmarks/                  # Benchmark harnesses (50-case, real-world, ScrapComputers, median aggregator)
 benchmarks/unified/          # Breadth suite: native vs GoogiVM, JIT on/off, Lua 5.4
+benchmarks/official/         # Official PUC-Rio Lua 5.1 test-suite runner
+benchmarks/pipeline/         # Benchmarks Game + microbenchmarks, compile/exec/memory, MIPS
+VALIDATION.md                # Correctness suite results and performance pipeline report
 PERF_ROADMAP.md              # Measured weak spots and prioritised optimisation plan
 run_all_tests.lua            # Automated test runner
 tests/                       # 17 test modules + test suite documentation
