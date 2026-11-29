@@ -229,6 +229,16 @@ local FOP = {
     APPEND = 213,
     -- `t[k] = t[k] +/- a * b`: t, k, a, b, kind.
     SETINDEX_ADD_MUL_RRR = 214,
+    -- `t[i], t[i+1], t[i+2] = k1, k2, k3` (list constructor).
+    SETLIST3_K = 215,
+    -- `local t = {k1, k2, k3}`.
+    NEWTABLE_LIST3_K = 216,
+    -- `dest = dest + t[k .. idx]`.
+    ASSIGN_ADD_INDEX_CONCAT = 217,
+    -- `t[k .. idx] = v`.
+    SETINDEX_CONCAT_R = 218,
+    -- FORLOOP folds for the 2-slot MOVLOCAL layout.
+    FORLOOP_SETINDEX2 = 219, FORLOOP_ADD_INDEX2 = 220,
 
 }
 
@@ -2768,6 +2778,65 @@ run_closure = function(fn, trace, ...)
                                             t[k] = t[k] - a * b
                                         end
                                         pc = pc + 48
+                                    elseif op == 215 then
+                                        local t = S[base + C[pc + 1] - 1]
+                                        local idx = C[pc + 2]
+                                        t[idx] = K[C[pc + 3]]
+                                        t[idx + 1] = K[C[pc + 4]]
+                                        t[idx + 2] = K[C[pc + 5]]
+                                        pc = pc + 36
+                                    elseif op == 216 then
+                                        S[base + C[pc + 1] - 1] = {
+                                            K[C[pc + 2]], K[C[pc + 3]], K[C[pc + 4]],
+                                        }
+                                        pc = pc + 44
+                                    elseif op == 217 then
+                                        local d = base + C[pc + 1] - 1
+                                        local t = S[base + C[pc + 2] - 1]
+                                        local idx = S[base + C[pc + 3] - 1]
+                                        S[d] = S[d] + t[K[C[pc + 4]] .. idx]
+                                        pc = pc + 32
+                                    elseif op == 218 then
+                                        local t = S[base + C[pc + 1] - 1]
+                                        local v = S[base + C[pc + 2] - 1]
+                                        local idx = S[base + C[pc + 3] - 1]
+                                        t[K[C[pc + 4]] .. idx] = v
+                                        pc = pc + 32
+                                    elseif op == 219 then
+                                        local r = base + C[pc + 1] - 1
+                                        local step = S[r + 2]
+                                        local limit = S[r + 1]
+                                        local idx = S[r] + step
+                                        if (step > 0 and idx <= limit) or
+                                           (step < 0 and idx >= limit) then
+                                            S[r] = idx
+                                            S[base + C[pc + 2] - 1] = idx
+                                            local b = C[pc + 3]
+                                            local t = S[base + C[b + 1] - 1]
+                                            local k = S[base + C[b + 2] - 1]
+                                            t[k] = S[base + C[b + 3] - 1]
+                                            pc = b + 24
+                                        else
+                                            pc = pc + 4
+                                        end
+                                    elseif op == 220 then
+                                        local r = base + C[pc + 1] - 1
+                                        local step = S[r + 2]
+                                        local limit = S[r + 1]
+                                        local idx = S[r] + step
+                                        if (step > 0 and idx <= limit) or
+                                           (step < 0 and idx >= limit) then
+                                            S[r] = idx
+                                            S[base + C[pc + 2] - 1] = idx
+                                            local b = C[pc + 3]
+                                            local a = base + C[b + 1] - 1
+                                            local t = S[base + C[b + 2] - 1]
+                                            local k = S[base + C[b + 3] - 1]
+                                            S[a] = S[a] + t[k]
+                                            pc = b + 24
+                                        else
+                                            pc = pc + 4
+                                        end
                                     else
                                         error("bad fused bytecode", 0)
                                     end
@@ -4460,6 +4529,40 @@ local function custom_loadstring(source, env, opts)
             end
 
             local function try_stmt(pos)
+                -- dest = dest + t[k .. idx]
+                if pos + 28 <= n and co[pos] == GETLOCAL and
+                   co[pos + 4] == GETLOCAL and
+                   co[pos + 8] == LOADK and
+                   co[pos + 12] == GETLOCAL and
+                   co[pos + 16] == CONCAT and
+                   co[pos + 20] == INDEX and
+                   co[pos + 24] == ADD and
+                   co[pos + 28] == SETLOCAL and co[pos + 29] == co[pos + 1] and
+                   can(pos, 8) then
+                    put(pos, FOP.ASSIGN_ADD_INDEX_CONCAT,
+                        co[pos + 1], co[pos + 5], co[pos + 13], 8)
+                    co[pos + 4] = co[pos + 9]
+                    return pos + 32
+                end
+
+                -- t[k .. idx] = v
+                if pos + 28 <= n and co[pos] == GETLOCAL and
+                   co[pos + 4] == LOADK and
+                   co[pos + 8] == GETLOCAL and
+                   co[pos + 12] == CONCAT and
+                   co[pos + 16] == SETLOCAL and
+                   co[pos + 20] == SETLOCAL and
+                   co[pos + 24] == GETLOCAL and
+                   co[pos + 28] == SETINDEX and
+                   co[pos + 29] == co[pos + 21] and
+                   co[pos + 30] == co[pos + 17] and
+                   can(pos, 8) then
+                    put(pos, FOP.SETINDEX_CONCAT_R,
+                        co[pos + 1], co[pos + 25], co[pos + 9], 8)
+                    co[pos + 4] = co[pos + 5]
+                    return pos + 32
+                end
+
                 -- t[k] = t[k] +/- a * b  ->  one fused store
                 if pos + 44 <= n and
                    co[pos] == GETLOCAL and
@@ -5191,6 +5294,35 @@ local function custom_loadstring(source, env, opts)
                 end
             end
 
+            -- Three consecutive constant list elements -> one store.
+            for pc = 1, n, 4 do
+                if not dead[pc] and co[pc] == FOP.SETLIST_K then
+                    local p2, p3 = pc + 12, pc + 24
+                    if p3 <= n and
+                       not dead[p2] and not dead[p3] and
+                       co[p2] == FOP.SETLIST_K and co[p3] == FOP.SETLIST_K and
+                       co[pc + 1] == co[p2 + 1] and co[pc + 1] == co[p3 + 1] and
+                       co[pc + 2] + 1 == co[p2 + 2] and
+                       co[pc + 2] + 2 == co[p3 + 2] and
+                       no_targets(pc, 9) then
+                        local treg = co[pc + 1]
+                        local idx = co[pc + 2]
+                        local k1, k2, k3 = co[pc + 3], co[p2 + 3], co[p3 + 3]
+                        local nb = pc - 8
+                        if idx == 1 and nb >= 1 and not dead[nb] and
+                           co[nb] == FOP.NEWTABLE_LOCAL and
+                           co[nb + 1] == treg and no_targets(nb, 11) then
+                            put(nb, FOP.NEWTABLE_LIST3_K, treg, k1, k2, 11)
+                            co[nb + 4] = k3
+                        else
+                            put(pc, FOP.SETLIST3_K, treg, idx, k1, 9)
+                            co[pc + 4] = k2
+                            co[pc + 5] = k3
+                        end
+                    end
+                end
+            end
+
             -- Left-to-right arithmetic chains: `k <op> a`, `<stack> <op> a`,
             -- `<stack> <op> k`. These run after the register/register and
             -- register/constant fusions, which cover the leftmost-operand cases.
@@ -5544,6 +5676,8 @@ local function custom_loadstring(source, env, opts)
                     local dest = co[pc + 2]
                     local body = co[pc + 3] - 12
                     if body >= 1 and body + 28 <= n and
+                       (co[body] == FOP.MOVLOCAL_NOP or
+                        co[body] == FOP.MOVLOCAL_CELL) and
                        not dead[body] and not dead[body + 12] and
                        co[body + 2] == ctrl then
                         local bop = co[body + 12]
@@ -5584,6 +5718,26 @@ local function custom_loadstring(source, env, opts)
                             co[pc + 2] = dest
                             co[pc + 3] = body
                             targets[nxt] = true
+                        end
+                    end
+                end
+            end
+
+            -- Same first-body-op fold for the 2-slot MOVLOCAL layout.
+            for pc = 1, n, 4 do
+                if co[pc] == FOP.FORLOOP_MOV then
+                    local bt = co[pc + 3]
+                    local mv = bt - 8
+                    if mv >= 1 and co[mv] == FOP.MOVLOCAL and
+                       co[mv + 2] == co[pc + 1] and
+                       not dead[bt] and bt + 24 <= n then
+                        local bop = co[bt]
+                        if bop == FOP.SETINDEX_RR then
+                            co[pc] = FOP.FORLOOP_SETINDEX2
+                            targets[bt + 24] = true
+                        elseif bop == FOP.ASSIGN_INDEX and co[bt + 4] == 13 then
+                            co[pc] = FOP.FORLOOP_ADD_INDEX2
+                            targets[bt + 24] = true
                         end
                     end
                 end
@@ -6500,6 +6654,7 @@ local function custom_loadstring(source, env, opts)
                         local kreg = reserve_reg()
                         local code = fc.code
                         local bpc = key_start - 4
+                        local key_end = fc.ncode
                         local is_append =
                             bpc >= 1 and
                             code[bpc] == GETLOCAL and
@@ -6519,7 +6674,19 @@ local function custom_loadstring(source, env, opts)
                                 base_push = bpc, local_base = code[bpc + 1],
                             }
                         end
-                        return "target", make_index_target(breg, kreg)
+                        local target = make_index_target(breg, kreg)
+                        target.base_store = base_store
+                        target.key_store = key_store
+                        if bpc >= 1 and code[bpc] == GETLOCAL then
+                            target.base_push = bpc
+                            target.base_slot = code[bpc + 1]
+                        end
+                        if key_end == key_start + 3 and
+                           code[key_start] == GETLOCAL then
+                            target.key_push = key_start
+                            target.key_slot = code[key_start + 1]
+                        end
+                        return "target", target
                     end
                     emit(INDEX, 0, 0, 0)
                     clear_multi()
@@ -6558,8 +6725,44 @@ local function custom_loadstring(source, env, opts)
                 emit(SETGLOBAL, target.ref, 0, 0)
             elseif k == "field" then
                 emit(SETFIELD, target.base, target.key, 0)
-            elseif k == "index" then
-                emit(SETINDEX, target.base, target.key, 0)
+            elseif k == "index" or k == "index_fast" then
+                local code = fc.code
+                local value_long = fc.ncode - target.base_store > 7
+                local value_has_index = false
+                for p = target.base_store + 4, fc.ncode, 4 do
+                    local vop = code[p]
+                    if vop == INDEX or vop == FIELD or vop == SELF then
+                        value_has_index = true
+                        break
+                    end
+                end
+                local base_ok = target.base_push and
+                    code[target.base_push] == GETLOCAL
+                local key_ok = target.key_push and
+                    code[target.key_push] == GETLOCAL
+                -- A single-instruction value is already fused with the target
+                -- copies into SETINDEX_RR, so only use the direct registers
+                -- when the value is longer or when the key is not a simple
+                -- local (in which case that fusion cannot happen anyway).
+                -- Values that read a table keep their own fusion patterns
+                -- (for example SETINDEX_ADD_MUL_RRR).
+                if (value_long or (base_ok and not target.key_push)) and
+                   not value_has_index then
+                    local base_reg, key_reg = target.base, target.key
+                    if base_ok then
+                        code[target.base_push] = NOP
+                        code[target.base_store] = NOP
+                        base_reg = target.base_slot
+                    end
+                    if key_ok then
+                        code[target.key_push] = NOP
+                        code[target.key_store] = NOP
+                        key_reg = target.key_slot
+                    end
+                    emit(SETINDEX, base_reg, key_reg, 0)
+                else
+                    emit(SETINDEX, target.base, target.key, 0)
+                end
             elseif k == "append" then
                 local code = fc.code
                 local pure = true

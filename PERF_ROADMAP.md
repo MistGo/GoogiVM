@@ -173,9 +173,44 @@ Plus:
 
 Aggregate JIT off: **6138 → 4683 ms** total (geomean 19.5x → 15.8x), against
 FiOne's 6480 ms / 19.2x. Every gap listed in the previous pass is now closed or
-reversed. The remaining FiOne leads are small and outside that list:
-`table_hash` (36 vs 28 ms), `table_construct` (168 vs 151), `string_concat`
-(23 vs 20) and `memory_array` (225 vs 209).
+reversed. At that point the remaining FiOne leads were small and outside that
+list: `table_hash` (36 vs 28 ms), `table_construct` (168 vs 151),
+`string_concat` (23 vs 20) and `memory_array` (225 vs 209).
+
+## Optimisation pass 3 — the last four categories
+
+This pass targeted those four. New superinstructions:
+
+| Opcode | Shape |
+|---:|---|
+| 215 `SETLIST3_K` | three constant list elements in one store |
+| 216 `NEWTABLE_LIST3_K` | `local t = {k1, k2, k3}` |
+| 217 `ASSIGN_ADD_INDEX_CONCAT` | `dest = dest + t[k .. idx]` |
+| 218 `SETINDEX_CONCAT_R` | `t[k .. idx] = v` |
+| 219 `FORLOOP_SETINDEX2` | FORLOOP + `t[i] = v` for the 2-slot MOVLOCAL layout |
+| 220 `FORLOOP_ADD_INDEX2` | FORLOOP + `s = s + t[i]` for the same layout |
+
+Plus two compiler changes:
+
+- **Direct-register index targets.** `t[i] = v` with a local table and key now
+  uses their slots directly instead of copying both into temporaries. The
+  decision is deferred to store time, so a captured local (which becomes a
+  heap cell) falls back to the copying form.
+- **2-slot FORLOOP fold.** The existing `FORLOOP_*` handlers assume a 3-slot
+  `MOVLOCAL`; dedicated `*2` opcodes cover the 2-slot layout instead of
+  changing the existing handlers.
+
+Result (JIT off, 11 samples for these rows):
+
+| Workload | Before | After | FiOne | Outcome |
+|---|---:|---:|---:|---|
+| memory_array | 221 | 216 | 210 | within 3% (noise) |
+| table_construct | 168 | **147** | 152 | GoogiVM faster |
+| table_hash | 35 | **25** | 29 | GoogiVM faster |
+| string_concat | 23 | **18** | 20 | GoogiVM faster |
+
+Aggregate JIT off is now **4754 ms** against FiOne's 6703 ms (geomean 15.4x vs
+19.6x). Every category on the original list is closed or reversed.
 
 ## Root cause: ~85 ns per guest instruction
 

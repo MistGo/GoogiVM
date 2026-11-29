@@ -103,16 +103,17 @@ executed from this harness; they need an in-game run.
 
 ## Interpreting GoogiVM vs FiOne
 
-On the current breadth suite the two interpreters trade wins:
+On the current breadth suite GoogiVM leads in almost every category:
 
-- GoogiVM leads on arithmetic loops, `sieve`, `nbody`, sorting (including
-  `table.sort` callbacks), metatables, `ipairs`/`pairs`, recursion, allocation
-  (`binary_trees`), `calls_2arg` (about 9.6x) and varargs.
-- FiOne still leads slightly on string-keyed hash tables, table constructors,
-  string building and the memory-array loop; `json_encode` is at parity.
+- arithmetic loops, `sieve`, `nbody`, sorting (including `table.sort`
+  callbacks), metatables, `ipairs`/`pairs`, recursion, allocation
+  (`binary_trees`), `calls_2arg` (about 10x), varargs, hash-table access,
+  table constructors and string building.
+- FiOne is still marginally ahead on the plain memory-array loop (about 3%,
+  at the noise floor); `json_encode` is at parity.
 
-Aggregate totals favour GoogiVM (4683 ms vs 6480 ms JIT off, geomean 15.8x vs
-19.2x), but the per-category table is the useful signal. Do not quote a single
+Aggregate totals favour GoogiVM (4754 ms vs 6703 ms JIT off, geomean 15.4x vs
+19.6x), but the per-category table is the useful signal. Do not quote a single
 aggregate as "faster than FiOne" without the category breakdown.
 
 
