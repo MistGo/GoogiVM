@@ -95,9 +95,18 @@ point is `Scripts/Computer/LuaVM/LuaVM.lua`:
 
 1. Copy `custom_loadstring_full.lua` to
    `Scripts/Computer/LuaVM/GoogiVM.lua`.
-2. In `LuaVM.lua`, replace the `dofile("LuaZ.lua") ... dofile("LBI.lua")`
-   chain and `LuaVM.luaX:init()` with a load of `GoogiVM.lua`.
-   Scrap Mechanic's `dofile` does **not** return the chunk's values, so
+2. `Scripts/Computer/LuaVM/LuaVM.lua` has a single switch at the top:
+
+   ```lua
+   local USE_GOOGIVM = true   -- false = the bundled LuaX..LBI VM
+   ```
+
+   Change that line and reload the world to compare the engines. Both
+   implementations stay in the file; only the active one is compiled in.
+   The on-disk bytecode cache is tagged per engine (`G1:` / `L1:`), so a
+   cache written by the other engine is detected and ignored, and the file
+   is recompiled instead of feeding the wrong format to the compiler.
+3. Scrap Mechanic's `dofile` does **not** return the chunk's values, so
    `GoogiVM.lua` ends with `GoogiLoadString = custom_loadstring` and
    `LuaVM.lua` falls back to that global when `dofile` returns nothing.
 3. Replace `loadString`/`loadStringBytecode` so they call GoogiVM:
