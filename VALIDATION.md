@@ -77,8 +77,8 @@ for i = 1, 3 do t[i] = i * 10 end
 local g = function() return t end   -- captures t, turning it into a cell
 ```
 
-The regular regression suite is green: **18,806 checks on LuaJIT, 18,782 on
-Lua 5.4**, and the same 18,806 on PUC Lua 5.1.
+The regular regression suite is green: **18,811 checks on LuaJIT, 18,787 on
+Lua 5.4**, and the same 18,811 on PUC Lua 5.1.
 
 ### GC/weak-table issue in detail
 
