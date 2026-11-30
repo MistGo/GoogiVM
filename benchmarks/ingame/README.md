@@ -96,8 +96,10 @@ point is `Scripts/Computer/LuaVM/LuaVM.lua`:
 1. Copy `custom_loadstring_full.lua` to
    `Scripts/Computer/LuaVM/GoogiVM.lua`.
 2. In `LuaVM.lua`, replace the `dofile("LuaZ.lua") ... dofile("LBI.lua")`
-   chain and `LuaVM.luaX:init()` with
-   `local GoogiLoadString = dofile("GoogiVM.lua")`.
+   chain and `LuaVM.luaX:init()` with a load of `GoogiVM.lua`.
+   Scrap Mechanic's `dofile` does **not** return the chunk's values, so
+   `GoogiVM.lua` ends with `GoogiLoadString = custom_loadstring` and
+   `LuaVM.lua` falls back to that global when `dofile` returns nothing.
 3. Replace `loadString`/`loadStringBytecode` so they call GoogiVM:
    `GoogiLoadString(str, env, { sourceName = filePath })`. The value returned
    for the on-disk bytecode cache is the source itself, so a cache hit
