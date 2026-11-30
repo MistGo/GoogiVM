@@ -49,6 +49,7 @@ return function(t)
             { 230, "JMPNNIL_LOCAL", "local v=1 if v==nil then return 1 end return 0" },
             { 231, "CALL_G_RR1", "next1=function(x) return x end local a=1 local r=next1(a) return r" },
             { 232, "CALL_G_RR2", "next2=function(x,y) return x+y end local a,b=1,2 local r=next2(a,b) return r" },
+            { 233, "CALL_UV_S1", "local function f(n) if n<2 then return n end return f(n-1)+f(n-2) end return f(6)" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -730,6 +731,50 @@ while true do
     if i >= 7 then break end
 end
 return i, s
+]])
+
+    -- `CALL_UV_S1`: an upvalue callee with an expression argument. Tail calls,
+    -- vararg callees and multi-argument calls stay on the base path.
+    t:compare([[
+local function fib(n)
+    if n < 2 then return n end
+    return fib(n - 1) + fib(n - 2)
+end
+return fib(12)
+]])
+
+    t:compare([[
+local function even(n) if n == 0 then return true end return odd(n - 1) end
+function odd(n) if n == 0 then return false end return even(n - 1) end
+return even(10), odd(9)
+]])
+
+    t:compare([[
+local function sum3(a, b, c) return a + b + c end
+local x, y = 2, 3
+return sum3(x * 2, y + 1, x - y)
+]])
+
+    t:compare([[
+local function tail(n, acc)
+    if n == 0 then return acc end
+    return tail(n - 1, acc + n)
+end
+return tail(20000, 0)
+]])
+
+    t:compare([[
+local function va(...) return select("#", ...) end
+local function callit(...) return va(...) end
+return callit(1, 2, 3)
+]])
+
+    t:compare([[
+local K = 3
+local function scale(x) return x * K end
+local s = 0
+for i = 1, 5 do s = s + scale(i + K) end
+return s
 ]])
 
     t:compare([[

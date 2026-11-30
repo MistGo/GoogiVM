@@ -112,8 +112,8 @@ On the current breadth suite GoogiVM leads in almost every category:
 - FiOne remains slightly ahead only on `json_encode` (10 ms vs 11 ms JIT off,
   both 5 ms JIT on).
 
-Aggregate totals favour GoogiVM (5114 ms vs 6850 ms JIT off, geomean 16.20x vs
-20.64x), but the per-category table is the useful signal. Do not quote a single
+Aggregate totals favour GoogiVM (4932 ms vs 6688 ms JIT off, geomean 15.26x vs
+19.62x), but the per-category table is the useful signal. Do not quote a single
 aggregate as "faster than FiOne" without the category breakdown.
 
 

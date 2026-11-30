@@ -277,6 +277,9 @@ local FOP = {
     CALL_GF_3 = 228, CALL_GF_S1 = 229,
     JMPNNIL_LOCAL = 230,
     CALL_G_RR1 = 231, CALL_G_RR2 = 232,
+    -- `f(<a op b>)` where `f` is an upvalue: the argument's arithmetic is
+    -- folded into the call (the recursive `fib` shape).
+    CALL_UV_S1 = 233,
 
 }
 
@@ -3335,7 +3338,7 @@ run_closure = function(fn, trace, ...)
                                                     S[top] = a
                                                     pc = pc + 12
                                                 end
-                                            else
+                                            elseif op == 232 then
                                                 local f = e[K[C[pc + 1]]]
                                                 local a = S[base + C[pc + 2] - 1]
                                                 local b = S[base + C[pc + 3] - 1]
@@ -3405,6 +3408,85 @@ run_closure = function(fn, trace, ...)
                                                     S[top] = b
                                                     pc = pc + 16
                                                 end
+                                            elseif op == 233 then
+                                                local kind = C[pc + 2]
+                                                local rk = C[pc + 4]
+                                                local x = S[base + C[pc + 9] - 1]
+                                                local y = (rk == 1) and K[C[pc + 10]]
+                                                          or S[base + C[pc + 10] - 1]
+                                                local arg
+                                                if kind == 13 then arg = x + y
+                                                elseif kind == 14 then arg = x - y
+                                                elseif kind == 15 then arg = x * y
+                                                elseif kind == 16 then arg = x / y
+                                                elseif kind == 17 then arg = x % y
+                                                else arg = x ^ y end
+                                                local f = U[C[pc + 1] + 4].v
+                                                local nres = C[pc + 7]
+                                                local fci = closure_info[f]
+                                                if fci and not fci[1].isvararg and
+                                                   (not limits.maxCallDepth or fi < limits.maxCallDepth) then
+                                                    local cp = fci[1]
+                                                    local fpos = top + 1
+                                                    S[fpos] = arg
+                                                    local cmax = cp.maxreg
+                                                    for j = 2, cmax do S[fpos + j - 1] = nil end
+                                                    cur.pc = pc + 24
+                                                    cur.line = p.lines and p.lines[pc]
+                                                    frames[fi] = cur
+                                                    local nfree = free_frame_count
+                                                    local frame
+                                                    if nfree > 0 then
+                                                        frame = free_frames[nfree]
+                                                        free_frames[nfree] = nil
+                                                        free_frame_count = nfree - 1
+                                                    else
+                                                        frame = {}
+                                                    end
+                                                    local cenv = fci[2]
+                                                    if fci[3] and getfenv then cenv = getfenv(f) end
+                                                    frame.p = cp
+                                                    frame.ups = fci
+                                                    frame.base = fpos
+                                                    frame.pc = 1
+                                                    frame.ret_sp = top
+                                                    frame.wanted = nres
+                                                    frame.va = nil
+                                                    frame.env = cenv
+                                                    frame.cl = f
+                                                    frame.line = nil
+                                                    frame.callname = p.callnames and p.callnames[pc]
+                                                    frame.callwhat = p.callnamewhat and p.callnamewhat[pc]
+                                                    cur = frame
+                                                    fi = fi + 1
+                                                    frames[fi] = cur
+                                                    trace.cur = cur
+                                                    trace.fi = fi
+                                                    p = cp
+                                                    C = cp.code
+                                                    K = cp.consts
+                                                    U = fci
+                                                    e = cenv
+                                                    base = fpos
+                                                    maxreg = cmax
+                                                    va = nil
+                                                    pc = cp.entry or 1
+                                                    top = fpos + cmax - 1
+                                                elseif not fci and not special_native[f] and type(f) == "function" then
+                                                    last_native_fn = f
+                                                    local r = f(arg)
+                                                    if nres == 1 then top = top + 1; S[top] = r end
+                                                    pc = pc + 24
+                                                else
+                                                    top = top + 1
+                                                    S[top] = f
+                                                    S[base + C[pc + 5] - 1] = top
+                                                    top = top + 1
+                                                    S[top] = arg
+                                                    pc = pc + 20
+                                                end
+                                            else
+                                                error("bad fused bytecode", 0)
                                             end
                                         end
                                     end
@@ -6269,6 +6351,33 @@ local function custom_loadstring(source, env, opts)
                             co[pc + 4] = kind
                             co[pc + 5] = ld
                             co[pc + 6] = rd
+                        end
+                    end
+                end
+            end
+
+            -- `f(<a op b>)` for an upvalue `f`: GETUPVAL; MARK; <arith>; CALLD.
+            -- The arithmetic operands stay in their dead slots and are read by
+            -- the handler; MARK's A field still holds the call's register.
+            for pc = 1, n, 4 do
+                if not dead[pc] and co[pc] == GETUPVAL and
+                   not dead[pc + 4] and co[pc + 4] == MARK and co[pc + 6] == 0 and
+                   pc + 20 <= n and not dead[pc + 8] then
+                    local aop = co[pc + 8]
+                    if aop >= FOP.ADD_RR and aop <= FOP.POW_RK then
+                        local call = pc + 20
+                        if not dead[call] and co[call] == CALLD and
+                           co[call + 1] == co[pc + 5] and
+                           (co[call + 2] == 0 or co[call + 2] == 1) and
+                           co[call + 3] == 0 and
+                           (call + 4 > n or co[call + 4] ~= PEEK) and
+                           no_targets(pc, 6) then
+                            local kind = 13 + math.floor((aop - FOP.ADD_RR) / 2)
+                            local rk = (aop % 2 == 1) and 1 or 0
+                            local nres = co[call + 2]
+                            put(pc, FOP.CALL_UV_S1, co[pc + 1], kind, 24, 6)
+                            co[pc + 4] = rk
+                            co[pc + 7] = nres
                         end
                     end
                 end

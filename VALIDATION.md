@@ -77,8 +77,8 @@ for i = 1, 3 do t[i] = i * 10 end
 local g = function() return t end   -- captures t, turning it into a cell
 ```
 
-The regular regression suite is green: **18,794 checks on LuaJIT, 18,770 on
-Lua 5.4**, and the same 18,794 on PUC Lua 5.1.
+The regular regression suite is green: **18,801 checks on LuaJIT, 18,777 on
+Lua 5.4**, and the same 18,801 on PUC Lua 5.1.
 
 ### GC/weak-table issue in detail
 
@@ -148,22 +148,22 @@ The Benchmarks Game cases share one `benchreal.lua` compile (24 ms).
 
 | Workload | Native exec | VM exec | Ratio |
 |---|---:|---:|---:|
-| nbody | 35 | 980 | 28.0x |
-| spectral-norm | 78 | 1117 | 14.3x |
-| mandelbrot | 14 | 380 | 27.1x |
-| binary-trees | 7 | 196 | 28.0x |
-| fannkuch-redux | 1 | 33 | 33.0x |
-| pidigits | 1 | 29 | 29.0x |
-| fasta | 9 | 220 | 24.4x |
+| nbody | 35 | 945 | 27.0x |
+| spectral-norm | 80 | 1105 | 13.8x |
+| mandelbrot | 14 | 379 | 27.1x |
+| binary-trees | 7 | 190 | 27.1x |
+| fannkuch-redux | 1 | 36 | 36.0x |
+| pidigits | 1 | 26 | 26.0x |
+| fasta | 10 | 214 | 21.4x |
 | k-nucleotide | 1 | 24 | 24.0x |
-| reverse-complement | 3 | 26 | 8.7x |
+| reverse-complement | 2 | 26 | 13.0x |
 | regex-redux | 2 | 4 | 2.0x |
-| micro-sieve-100k | 2 | 36 | 18.0x |
-| micro-fib-30 | 32 | 1546 | 48.3x |
-| micro-closures-1m | 9 | 561 | 62.3x |
-| micro-float-5m | 29 | 1239 | 42.7x |
+| micro-sieve-100k | 2 | 37 | 18.5x |
+| micro-fib-30 | 31 | 1258 | 40.6x |
+| micro-closures-1m | 9 | 546 | 60.7x |
+| micro-float-5m | 32 | 1295 | 40.5x |
 
-Total: native **223 ms**, GoogiVM **6,391 ms** — **28.7x**.
+Total: native **227 ms**, GoogiVM **6,085 ms** — **26.8x**.
 The VM compile time is 12 ms for `benchreal.lua` and ≤1 ms per microbenchmark.
 
 ### MIPS (guest dispatches per second)
@@ -173,13 +173,16 @@ an instrumented VM, divided by the uninstrumented time):
 
 | Microbenchmark | Dispatches | Clean ms | Mdispatches/s |
 |---|---:|---:|---:|
-| sieve 100k | 614,022 | 37 | 16.6 |
-| `fib(30)` | 18,847,766 | 1515 | 12.4 |
-| 1M closure upvalues | 9,000,022 | 545 | 16.5 |
-| 5M float iterations | 25,000,011 | 1238 | 20.2 |
+| sieve 100k | 614,022 | 36 | 17.1 |
+| `fib(30)` | 10,770,158 | 1296 | 8.3 |
+| 1M closure upvalues | 9,000,022 | 621 | 14.5 |
+| 5M float iterations | 25,000,011 | 1250 | 20.0 |
 
-So the VM currently runs at roughly **12–20 million guest dispatches per
-second** under LuaJIT with the JIT off, or about **49–81 ns per dispatch**.
+`fib(30)` moves fewer but heavier dispatches after `CALL_UV_S1`: 18.8M simple
+dispatches became 10.8M that each perform the argument's arithmetic and the
+frame push, and the wall time fell from 1.5 s to 1.3 s. The other three
+workloads still run at 14-20 million dispatches per second under LuaJIT with
+the JIT off, or about 50-69 ns per dispatch.
 
 FiOne is not part of this pipeline: it consumes `luac5.1` bytecode and needs
 the `bit` library, so it cannot run on PUC 5.1, and its "compile" column would
@@ -205,6 +208,7 @@ measured with `benchmarks/pipeline/profile.lua` on LuaJIT `-joff`.
 | `k = next(t, k); if k == nil then break end` | 13 | 6 | `CALL_G_RR2`, `JMPNNIL_LOCAL`, one `CLEARREG` per loop instead of per iteration |
 | `while true do ... end` | 2 extra per iteration | 0 | constant-true condition is no longer tested |
 | `while i < j do t[i], t[j] = t[j], t[i]; i = i + 1; j = j - 1 end` | 8 | 1 | `SWAP_INDEX_STEP` |
+| `fib(n - 1) + fib(n - 2)` | 6 per call | 3 per call | `CALL_UV_S1` folds `GETUPVAL` + `MARK` + the argument's arithmetic + `CALLD`; fib(30) drops from 18,847,766 dispatches to 10,770,158 |
 
 `SWAP_INDEX` and `SWAP_INDEX_STEP` also had their two table reads in the wrong
 order (`t[i]` before `t[j]`), which was observable through `__index`; both now
@@ -212,11 +216,12 @@ read in source order.
 
 ### Remaining
 
-1. **Call/return path (`fib`, closures).** `RET`, `CALLD`, `MARK` and
-   `GETUPVAL` still each take ~14% of `fib`. `CALL_U_RR1` does not fire for the
-   recursive `fib` shape because the callee arrives through `GETUPVAL`; a
-   `GETUPVAL`-aware call fusion and skipping `MARK` for fixed-result calls are
-   the next step. Expected 1.3-1.5x on call-heavy code.
+1. **Call/return path (`fib`, closures).** `RET`, `CALLD` and `MARK` still
+   dominate `fib`. `CALL_UV_S1` now folds `GETUPVAL` + `MARK` + the argument's
+   arithmetic + `CALLD` for non-tail calls; what remains is the tail-call shape
+   (`return f(a + b)`, which needs the frame-reuse path inside the fused
+   opcode) and dropping `MARK` entirely when the call site already knows its
+   result count. Expected 1.2-1.4x on call-heavy code.
 2. **Condition chains (`(a and b) or c`).** `if i > 10 and i < 50 or i > 90`
    still costs three conditional dispatches per iteration because the `and`
    result is materialised as a boolean and re-tested by a plain `TESTT`.
