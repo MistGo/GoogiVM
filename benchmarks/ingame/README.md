@@ -130,6 +130,39 @@ Known limitation: `Computer/ErrorParser.lua` parses the LBI traceback format
 message plus its own `stack traceback:` lines instead of the structured
 in-game traceback view. Execution is unaffected.
 
+## Same-host comparison (new ScrapComputers, JIT off)
+
+Both engines ran the same 50-case guest script on the ported `ScrapComputers-main`,
+`USE_GOOGIVM` toggled between runs. Logs:
+`raw/50-case-googivm-jitoff-newmod.txt` and
+`raw/50-case-scrapcomputers-jitoff-newmod.txt`.
+
+| | GoogiVM | ScrapComputers | Ratio |
+|---|---:|---:|---:|
+| Suite total | **2.244 s** | **10.811 s** | **4.82x** |
+| Cases won | | | **41 / 50** |
+
+Largest gaps (ScrapComputers / GoogiVM):
+
+| Case | GoogiVM | SCVM | Ratio |
+|---|---:|---:|---:|
+| `calls_twoarg_1m` | 79 ms | 2 123 ms | 26.9x |
+| `calls_simple_1m` | 80 ms | 2 032 ms | 25.4x |
+| `calls_threearg_500k` | 95 ms | 1 089 ms | 11.5x |
+| `closure_upvalue_1m` | 251 ms | 2 245 ms | 8.9x |
+| `mutual_recursion_1000` | 0.34 ms | 1.94 ms | 5.6x |
+| `recursion_fib_20` | 11 ms | 49 ms | 4.5x |
+| `method_call_100k` | 76 ms | 253 ms | 3.3x |
+| `metatable_add_100k` | 73 ms | 222 ms | 3.0x |
+
+GoogiVM is slower on nine cases, all tight loops or branches:
+`branch_and_or_100k` (1.32x), `repeat_sum_100k` (1.21x), `loop_break_100k`
+and `table_nested_50k` (1.17x), `loop_sum_1m` (1.13x), `loop_add_const_1m`
+(1.11x), `multi_assign_100k` (1.06x), `loop_sum_100k` (1.03x),
+`loop_sub_1m` (1.01x). These are the same shapes analysed earlier: the
+bundled VM's loop/branch bodies are slightly tighter, while GoogiVM's call
+and closure paths are far ahead.
+
 ## Caveats
 
 - In-game timings use the game clock (1 ms resolution), two samples per case,
