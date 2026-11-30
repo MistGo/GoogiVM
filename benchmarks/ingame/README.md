@@ -88,6 +88,37 @@ Notes:
 - `os.clock` is used for timing; `MIN_SAMPLE` and `SAMPLES` control how long a
   case runs before its best sample is reported.
 
+## Porting GoogiVM into ScrapComputers
+
+GoogiVM can replace the bundled Lua compiler/interpreter. The integration
+point is `Scripts/Computer/LuaVM/LuaVM.lua`:
+
+1. Copy `custom_loadstring_full.lua` to
+   `Scripts/Computer/LuaVM/GoogiVM.lua`.
+2. In `LuaVM.lua`, replace the `dofile("LuaZ.lua") ... dofile("LBI.lua")`
+   chain and `LuaVM.luaX:init()` with
+   `local GoogiLoadString = dofile("GoogiVM.lua")`.
+3. Replace `loadString`/`loadStringBytecode` so they call GoogiVM:
+   `GoogiLoadString(str, env, { sourceName = filePath })`. The value returned
+   for the on-disk bytecode cache is the source itself, so a cache hit
+   recompiles with the same engine.
+4. Track the executing file for the environment's relative `require`:
+   `luaState.currentFunction` is set to `{ proto = { source = absolutePath } }`
+   around each `require`, and defaults to `/Main.lua` in `reset()`.
+5. `Computer.lua` trims an LBI-specific prefix from runtime errors
+   (`result:sub(63)`); the port only trims when `[path "..."]` is present.
+
+Backups are kept next to the originals as `LuaVM.lua.orig` and
+`Computer.lua.orig`. `LuaVM/smoke_port.lua` is a host-side smoke test (run it
+with the current directory set to `Scripts/Computer/LuaVM`); it stubs the
+game globals and checks `require`, guest `loadstring`, a late `require` from
+a callback and runtime error locations.
+
+Known limitation: `Computer/ErrorParser.lua` parses the LBI traceback format
+(`[path "..."]:line:`), so GoogiVM runtime errors are shown as a plain
+message plus its own `stack traceback:` lines instead of the structured
+in-game traceback view. Execution is unaffected.
+
 ## Caveats
 
 - In-game timings use the game clock (1 ms resolution), two samples per case,
