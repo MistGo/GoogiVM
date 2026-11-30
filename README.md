@@ -221,7 +221,7 @@ luajit       benchmarks/unified/report.lua luajit-jit-on luajit-jit-off lua54
 
 ## Architecture Overview
 
-See [`TECHNICAL.md`](TECHNICAL.md) for a deep dive into the compiler, bytecode format, and VM internals.
+See [`TECHNICAL.md`](TECHNICAL.md) for a deep dive into the compiler, bytecode format, and VM internals. The planned move from stack-based expression evaluation to a register-based emitter is described in [`REGISTER_CODEGEN.md`](REGISTER_CODEGEN.md).
 
 1. **Lexer & Single-Pass Parser:**
    - Scans tokens on demand (`tk`, `tv`, `tp`, `pos`) without building a token list or AST.

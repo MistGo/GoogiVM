@@ -45,6 +45,7 @@ The test harness may use `loadstring`/`load`, `os.clock`, `print`, and `dofile`.
 | `benchmarks/unified/` | Numeric breadth suite; `benchmarks/pipeline/` is the Benchmarks Game |
 | `README.md` | User docs |
 | `TECHNICAL.md` | Short implementation guide |
+| `REGISTER_CODEGEN.md` | Design note for the planned register-based emitter |
 | `LICENSE` | MIT |
 
 ## Commands

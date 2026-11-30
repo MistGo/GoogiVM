@@ -228,3 +228,12 @@ inherited from the host and are intentionally not emulated:
 
 These are documented in [`README.md`](README.md) so that "Lua 5.1 compatible"
 is not read as "host-independent standard library".
+
+## 7. Planned: register-based code generation
+
+The current compiler is a stack machine with a peephole optimizer that
+recovers register form. [`REGISTER_CODEGEN.md`](REGISTER_CODEGEN.md) is the
+design note for moving expression results into registers directly, including
+the measured headroom (`52,846` emitted instructions versus `28,776` from
+`luac51 -l` on this file, a `1.84x` ratio), the phased plan, and the corpus
+gate every phase has to clear.
