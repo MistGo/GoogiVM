@@ -175,3 +175,52 @@ interleaved A/B method (single runs are noisy at ±2%).
    features/correctness instead?
 3. Should Phase 1 ship as a refactor (no speed change, simpler optimizer)
    even if the 3% target is not met?
+
+## 9. Measured outcome — the idea did not pay
+
+Before committing to the rewrite, the cheapest concrete slice of Phase 1 was
+implemented and measured: `GETLOCAL r` folded straight into `UNM`/`NOT`/`LEN`
+(one instruction, no stack round-trip). It covers the exact mechanism a
+register emitter would use to remove local traffic.
+
+| Change | `-joff` geomean | `-jon` geomean |
+|---|---:|---:|
+| `LOCAL_UNARY` (unary on a local) | **+0.5%** | **+0.4%** |
+| `PAIR_LOAD` (adjacent local loads/stores) | **+0.2%** | not measured |
+
+Both are inside the noise floor and were reverted. Together with the earlier
+result for pair fusion this is three independent null results for the same
+kind of change, so the conclusion is not measurement noise:
+
+* **Dispatch is not where the time goes.** Removing 2–6% of the cheapest
+  instructions (loads, stores, unary folding) does not move the corpus at
+  all. If it did, a 6% instruction reduction would show up as several
+  percent.
+* **Handler work dominates.** A corpus instruction spends most of its time
+  in the table access, arithmetic or string operation itself, not in the
+  dispatch tree. A register emitter removes loads and stores — precisely the
+  instructions whose handler work is trivial — so it removes the cheap part.
+* **The 1.84x instruction-count ratio does not translate.** Many GoogiVM
+  instructions are fused and do more work than a PUC instruction; the extra
+  ones are the cheapest. Executing 84% more instructions therefore costs far
+  less than 84% more time.
+
+Revised expectation: a full register rewrite would remove on the order of
+20% of the instruction stream, of which most is cheap, so the realistic gain
+is **~5–8%**, not 20–30%. That is a poor return for rewriting the expression
+compiler, the call ABI and the peephole set, and it carries real regression
+risk in metamethod order, multi-value semantics and tracebacks.
+
+Status: **paused.** The design is kept for the record; the measured evidence
+says the effort belongs elsewhere. The same data suggests that the remaining
+levers are not bytecode shape but:
+
+* per-instruction *handler* cost on the operations that dominate real code
+  (table access, string work, comparisons), which is host-operator work and
+  largely outside the VM's control in pure Lua;
+* the JIT-on profile, where LuaJIT compiles the dispatch loop and trace shape
+  matters more than instruction count;
+* call-heavy workloads, which are the worst relative rows (8–9x under `-jon`),
+  but where the argument pushes measured above only account for ~3% of local
+  traffic.
+
