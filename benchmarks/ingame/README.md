@@ -22,6 +22,7 @@ Each engine was run with the host **JIT on** and **JIT off**, `SCALE=1`,
 | `parse.lua` | Parses both raw logs and regenerates `RESULTS.md` |
 | `RESULTS.md` | Three-engine tables for both suites, JIT on/off, totals, geomeans, wins |
 | `bench50.lua` | Host-side 50-case harness (native LuaJIT vs GoogiVM vs FiOne) |
+| `bench50_scrapcomputers.lua` | 50-case harness that runs **inside** a ScrapComputers computer (guest script) |
 
 ## What the suites are
 
@@ -58,6 +59,34 @@ This compiles the same 50 programs natively (LuaJIT), with GoogiVM, and with
 FiOne (when `fione_path` / `luac_dir` are given) and writes its own report. It
 is not the in-game comparison: the in-game tables above use the actual
 ScrapComputers/SComputers VMs.
+
+## In-game 50-case run (ScrapComputers guest script)
+
+[`bench50_scrapcomputers.lua`](bench50_scrapcomputers.lua) is a self-contained
+script for a ScrapComputers computer. Paste it into a computer (or a harddrive
+script) and run it; it uses only the sandbox API and emits every line through
+`debug()`, which ScrapComputers writes to the game log with the `[SC]:` prefix
+that `parse.lua` already understands:
+
+```text
+[SC]: == GoogiVM JIT off ==
+[SC]: 01 loop_sum_100k 0.412000 s
+...
+```
+
+Run the same file under each installed VM and paste the logs into
+`raw/50-case.txt`. Set `ENGINE` and `JIT` at the top before each run so the
+section header identifies the engine and mode.
+
+Notes:
+
+- The first executable line is `local print = debug`, so all output goes to the
+  `[SC]:` channel instead of the chat.
+- The case sources are compiled with the sandbox `loadstring(code, env)` and
+  executed with that VM; the environment passed to them is built from the
+  visible globals.
+- `os.clock` is used for timing; `MIN_SAMPLE` and `SAMPLES` control how long a
+  case runs before its best sample is reported.
 
 ## Caveats
 
