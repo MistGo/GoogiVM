@@ -52,7 +52,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 
 ---
 
-## 4. Bytecode & Superinstructions (Opcodes 1–225)
+## 4. Bytecode & Superinstructions (Opcodes 1-232)
 
 ### Base Opcodes (`1–51`)
 
@@ -68,7 +68,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 | `36–43` | `NEWTABLE`, `FIELD`, `INDEX`, `SETFIELD`, `SETINDEX`, `SELF`, `SETLIST`, `SETLISTMULTI` | Table creation, reads, writes, methods, and array initializers |
 | `44–50` | `MARK`, `POP`, `FORPREP`, `FORLOOP`, `CLOSURE`, `PEEK`, `NOP` | Multi-return markers, numeric `for`, closures, and stack helpers |
 
-### Fused Superinstructions (`52–225`)
+### Fused Superinstructions (`52-232`)
 
 `optimize_code(co, n)` runs after a function is compiled. **It never shifts instruction addresses:** it overwrites the first instruction of a matched pattern and marks the remaining `len - 1` instruction slots in `dead[]`. The VM advances `pc` by `4 * len` (e.g., `+8`, `+12`, `+16`, `+20`, `+24`, `+32`, `+36`, `+40`, `+48`, `+56`, `+72`, or `+96`).
 
@@ -127,11 +127,16 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `221` | `ASSIGN_RK_THEN_RR` | `x = x + k; y = y + x` (the common `while`/`repeat` body) in one dispatch; the second assignment observes the updated first value |
 | `222–223` | `CALL_GF_1`, `CALL_GF_2` | Direct 1- and 2-argument global-field calls (`math.sqrt(x)`, `string.format(fmt, x)`) |
 | `224–225` | `MANDEL_STEP`, `SWAP_INDEX_STEP` | `zi = k * zr * zi + ci; zr = zr2 - zi2 + cr` and `t[i], t[j] = t[j], t[i]; i = i + k1; j = j - k2` |
+| `226–227` | `INDEX_FIELD`, `ASSIGN_INDEX_FIELD` | `t[k].field` read, and `dest = dest + t[k].field`, each in one dispatch |
+| `228–229` | `CALL_GF_3`, `CALL_GF_S1` | Three-argument global-field call, and a global-field call whose single argument is the result of a fused arithmetic instruction (`math.floor(i / 3)`) |
+| `230` | `JMPNNIL_LOCAL` | `x ~= nil` branch; `JMPNIL_LOCAL` covers `x == nil` and may now carry its slot count in `C` |
+| `231–232` | `CALL_G_RR1`, `CALL_G_RR2` | Direct call of a global function with one or two register arguments (`next(t, k)`) |
 
 Opcode `197` is `CLEARREG`: it nils a range of registers (`A` = first slot,
 `B` = count). The compiler emits it at scope exits, loop exits and after table
 constructors so dead values are not seen as GC roots; `RET` also wipes the
-returning frame's register window before pooling it.
+returning frame's register window before pooling it. A `while` body wipes its
+registers once at the loop exit rather than once per iteration.
 
 ### Leaf-Function Inlining
 
@@ -150,7 +155,7 @@ returning frame's register window before pooling it.
 - **Entry NOP Skip:**
   `emit_cell` reserves one `NOP` slot per parameter/local in case it is captured later and must become a `CELL`. At the end of compilation, `proto.entry` points at the first non-`NOP` instruction; frame setup starts there, so uncaptured parameter placeholders are never dispatched. Captured slots have already been rewritten to `CELL`, so they are still executed.
 - **Balanced Dispatch Tree:**
-  `run_closure` does not walk a linear `if/elseif` opcode chain. Both the base chain (1–51) and the fused chain (52–225) are generated as balanced range trees over the opcode number, with leaves of at most four exact comparisons. A hot instruction such as `ASSIGN_RK` or `JMPF_CMP_RK` is reached in about seven `op <` tests instead of sixty to ninety `elseif` tests, which keeps LuaJIT side traces short. Adding an opcode only lengthens one leaf.
+  `run_closure` does not walk a linear `if/elseif` opcode chain. Both the base chain (1–51) and the fused chain (52–232) are generated as balanced range trees over the opcode number, with leaves of at most four exact comparisons. A hot instruction such as `ASSIGN_RK` or `JMPF_CMP_RK` is reached in about seven `op <` tests instead of sixty to ninety `elseif` tests, which keeps LuaJIT side traces short. Adding an opcode only lengthens one leaf.
 - **Fast Callback Entry (`info[4]`):**
   Root chunks wrap `run_closure` in `pcall` to format runtime errors with `format_runtime_error(err, trace)`. Inner closures (such as `__add` metamethods or `table.sort` comparators) set `info[4] = true` and invoke `run_closure` directly when called from the host.
 - **Flat Closure Record:**

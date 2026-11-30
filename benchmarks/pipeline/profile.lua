@@ -41,20 +41,19 @@ local NAMES = {
   [19] = "CONCAT", [29] = "TESTF", [31] = "JMPF", [33] = "CALLD",
   [34] = "RET", [38] = "INDEX", [39] = "SETFIELD", [40] = "SETINDEX",
   [44] = "MARK", [46] = "FORPREP", [47] = "FORLOOP", [50] = "NOP",
-  [52] = "MOVLOCAL", [55] = "MOVLOCAL_CONST", [61] = "SUB_RK",
-  [62] = "MUL_RR",
-  [63] = "MUL_RK", [88] = "INDEX_RR", [89] = "INDEX_RK", [90] = "FIELD_R",
-  [91] = "SETINDEX_RR", [110] = "FORLOOP_MOV", [152] = "JMPF_CMP_RK",
-  [154] = "ASSIGN_RR",
-  [155] = "ASSIGN_RK", [156] = "ASSIGN_INDEX", [164] = "PUSH_OP_RK",
-  [166] = "PUSH_OP_KS", [167] = "ASSIGN_TO_RR", [168] = "ASSIGN_TO_RK",
-  [190] = "DIV_RET", [195] = "FORLOOP_SETTRUE", [197] = "CLEARREG",
-  [209] = "MOD_ADD_MUL", [210] = "MUL_ADD_K",
-  [211] = "ADD_DIV_KPLUS", [212] = "CONCAT_N", [213] = "APPEND",
-  [214] = "SETIDX_ADD_MUL", [215] = "SETLIST3_K", [216] = "NEWTABLE_LIST3_K",
-  [217] = "ADD_IDX_CONCAT", [218] = "SETIDX_CONCAT", [219] = "LOOP_SETIDX2",
-  [220] = "LOOP_ADD_IDX2",
 }
+
+-- Fused opcode names come straight from the VM's own `FOP` table, so the
+-- report cannot drift from the bytecode again.
+do
+  local body = clean_src:match("local FOP = {(.-)\n}")
+  assert(body, "FOP table not found in the VM source")
+  for line in body:gmatch("[^\n]+") do
+    for name, num in line:gmatch("([A-Z][A-Z0-9_]*)%s*=%s*(%d+)") do
+      NAMES[tonumber(num)] = name
+    end
+  end
+end
 
 local function make_env()
   return {

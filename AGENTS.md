@@ -58,12 +58,27 @@ LuaJIT is the primary target. Lua 5.4 is a compatibility smoke run; some `setfen
 
 Expected baseline:
 
-- LuaJIT: 18,766 checks, 0 failed.
-- Lua 5.4: 18,742 checks, 0 failed.
+- LuaJIT: 18,773 checks, 0 failed.
+- Lua 5.4: 18,749 checks, 0 failed.
 
 If `luajit` is unavailable in the environment, run the Lua suite and report that the primary host was not tested.
 
 For a longer explanation, read `TECHNICAL.md`.
+
+## Code search (XERJ)
+
+The repo is indexed in a local XERJ node (`http://localhost:9200`, prefix `googivm`), and `opencode.json` registers it as the `xerj` MCP server. Tools are available through Code Mode under `tools.xerj`, for example `tools.xerj.xerj_search({ query: "...", prefix: "googivm" })` and `tools.xerj.xerj_def({ symbol: "run_closure" })`.
+
+Use it before grepping and before reading whole files:
+
+- Unknown location or "how does X work": `xerj_search` returns the matching passage with `file:line`.
+- Exact symbol: `xerj_def` returns the definition site and signature.
+- Field-level or structured questions: call `xerj_map` first to see the real field names.
+- CLI fallback when the tools are unavailable: `xerj search --prefix googivm "<text>"` and `xerj def --prefix googivm <symbol>`.
+
+Keep the index current after large edits with `xerj autoindex . --prefix googivm` (the data directory is `D:\xerj-data`, outside the repo). Start the node if it is not running: `xerj --detach --insecure --data-dir D:\xerj-data`.
+
+Cite the `file:line` you used. Do not cite a hit you have not read.
 
 ## Architecture in one minute
 
@@ -78,7 +93,7 @@ source
 Important details:
 
 - Instructions are stored as four numbers: `{OPCODE, A, B, C}`.
-- Normal opcodes are 1-51; fused opcodes are 52-225 (137 defined; 95-101, 104-109 and 120-131 were folded into `ASSIGN_*` and `JMPF_CMP_*`; 197 is `CLEARREG`, the scope-exit register wipe).
+- Normal opcodes are 1-51; fused opcodes are 52-232 (158 defined; 95-101, 104-109 and 120-131 were folded into `ASSIGN_*` and `JMPF_CMP_*`; 197 is `CLEARREG`, the scope-exit register wipe).
 - Fused instructions skip dead slots; the program counter can advance by 8, 12, 16, 20, 24, 32, 36, 40, 48, 56, 72, or 96 numbers.
 - The dispatch loop is a generated balanced range tree over the opcode number (leaves of at most four exact tests), not a linear `if/elseif` chain.
 - The optimizer does not shift code. It overwrites the first slot and marks the rest dead.

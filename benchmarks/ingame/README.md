@@ -70,4 +70,7 @@ ScrapComputers/SComputers VMs.
   timing is kept but marked `!`.
 - `recursion_fact_10` is below the 1 ms timer (0.0000 for every engine), so it
   is excluded from win counts.
-- GoogiVM results were collected with the current `main` (post-`e10ab96`).
+- GoogiVM results were collected with `main` at `e10ab96`. They therefore
+  predate the loop/native-call superinstructions added afterwards, so the
+  GoogiVM columns in `RESULTS.md` are conservative: re-running the in-game
+  harness on a newer build should only improve them.

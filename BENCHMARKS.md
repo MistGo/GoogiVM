@@ -1,78 +1,78 @@
 # GoogiVM benchmarks
 
-Generated 2026-11-30 17:28. Times in milliseconds (lower is better); the parenthesised value is the
+Generated 2026-11-30 19:47. Times in milliseconds (lower is better); the parenthesised value is the
 ratio to the native host on the same row. Raw data: `benchmarks/unified/results/*.csv`.
 
 ## Native vs GoogiVM vs FiOne (LuaJIT 2.1)
 
 | Workload | Category | Native on | GoogiVM on | FiOne on | Native off | GoogiVM off | FiOne off |
 |---|---|---:|---:|---:|---:|---:|---:|
-| arith_int | integer arithmetic | 16.000 | 47.000 (2.94x) | 83.000 (5.19x) | 26.000 | 251.000 (9.65x) | 319.000 (12.27x) |
-| arith_float | float math | 4.250 | 103.000 (24.24x) | 184.000 (43.29x) | 17.000 | 480.000 (28.24x) | 558.000 (32.82x) |
-| nbody_lite | float arrays | 1.000 | 47.000 (47.00x) | 67.000 (67.00x) | 7.000 | 190.000 (27.14x) | 205.000 (29.29x) |
-| memory_array | memory load/store | 4.750 | 44.000 (9.26x) | 65.000 (13.68x) | 13.000 | 176.000 (13.54x) | 211.000 (16.23x) |
-| branchy_collatz | branchy control flow | 3.750 | 58.000 (15.47x) | 75.000 (20.00x) | 10.000 | 192.000 (19.20x) | 217.000 (21.70x) |
-| calls_2arg | function calls | 0.500 | 16.000 (32.00x) | 871.000 (1742.00x) | 8.000 | 75.000 (9.38x) | 1050.000 (131.25x) |
-| calls_method | OOP / methods | 0.141 | 56.000 (398.22x) | 209.000 (1486.22x) | 11.000 | 195.000 (17.73x) | 279.000 (25.36x) |
-| recursion_fib | recursion | 0.375 | 23.000 (61.33x) | 137.000 (365.33x) | 1.750 | 87.000 (49.71x) | 178.000 (101.71x) |
-| tail_recursion | tail calls | 0.500 | 120.000 (240.00x) | n/a | 11.000 | 477.000 (43.36x) | n/a |
-| closures_upvalue | closures / upvalues | 3.250 | 37.000 (11.38x) | 64.000 (19.69x) | 3.500 | 70.000 (20.00x) | 82.000 (23.43x) |
-| table_construct | table constructors | 0.313 | 57.000 (182.40x) | 83.000 (265.60x) | 11.000 | 153.000 (13.91x) | 160.000 (14.55x) |
-| table_hash | hash tables | 5.000 | 10.000 (2.00x) | 13.000 (2.60x) | 7.000 | 20.000 (2.86x) | 29.000 (4.14x) |
-| ipairs_loop | ipairs | 1.688 | 28.000 (16.59x) | 61.000 (36.15x) | 5.000 | 111.000 (22.20x) | 120.000 (24.00x) |
-| pairs_loop | pairs / next | 0.938 | 13.000 (13.87x) | 24.000 (25.60x) | 1.750 | 47.000 (26.86x) | 48.000 (27.43x) |
-| string_concat | string building | 1.750 | 8.000 (4.57x) | 14.000 (8.00x) | 3.250 | 25.000 (7.69x) | 22.000 (6.77x) |
-| string_ops | string library | 7.000 | 12.000 (1.71x) | 17.000 (2.43x) | 7.000 | 20.000 (2.86x) | 23.000 (3.29x) |
-| metatable_add | metatables | 0.027 | 19.000 (694.86x) | 34.000 (1243.43x) | 2.750 | 48.000 (17.45x) | 50.000 (18.18x) |
-| varargs | varargs | 3.750 | 307.000 (81.87x) | 542.000 (144.53x) | 18.000 | 891.000 (49.50x) | 898.000 (49.89x) |
-| sort_comparator | table.sort | 12.000 | 152.000 (12.67x) | 217.000 (18.08x) | 12.000 | 190.000 (15.83x) | 265.000 (22.08x) |
-| sieve | sieve | 1.438 | 20.000 (13.91x) | 25.000 (17.39x) | 4.250 | 77.000 (18.12x) | 79.000 (18.59x) |
-| matmul | matrix multiply | 0.375 | 17.000 (45.33x) | 25.000 (66.67x) | 3.500 | 66.000 (18.86x) | 78.000 (22.29x) |
-| quicksort | recursive sort | 7.000 | 74.000 (10.57x) | 162.000 (23.14x) | 15.000 | 319.000 (21.27x) | 355.000 (23.67x) |
-| json_encode | string serialisation | 1.063 | 6.000 (5.65x) | 4.750 (4.47x) | 2.750 | 13.000 (4.73x) | 9.000 (3.27x) |
-| binary_trees | allocation | 26.000 | 253.000 (9.73x) | 1150.000 (44.23x) | 32.000 | 900.000 (28.13x) | 1575.000 (49.22x) |
+| arith_int | integer arithmetic | 16.000 | 45.000 (2.81x) | 79.000 (4.94x) | 26.000 | 257.000 (9.88x) | 328.000 (12.62x) |
+| arith_float | float math | 4.000 | 110.000 (27.50x) | 146.000 (36.50x) | 17.000 | 486.000 (28.59x) | 581.000 (34.18x) |
+| nbody_lite | float arrays | 0.750 | 48.000 (64.00x) | 61.000 (81.33x) | 7.000 | 187.000 (26.71x) | 210.000 (30.00x) |
+| memory_array | memory load/store | 5.000 | 42.000 (8.40x) | 62.000 (12.40x) | 12.000 | 190.000 (15.83x) | 233.000 (19.42x) |
+| branchy_collatz | branchy control flow | 3.000 | 60.000 (20.00x) | 63.000 (21.00x) | 11.000 | 204.000 (18.55x) | 234.000 (21.27x) |
+| calls_2arg | function calls | 0.500 | 16.000 (32.00x) | 830.000 (1660.00x) | 8.000 | 82.000 (10.25x) | 1153.000 (144.13x) |
+| calls_method | OOP / methods | 0.156 | 56.000 (358.40x) | 195.000 (1248.00x) | 8.000 | 193.000 (24.13x) | 266.000 (33.25x) |
+| recursion_fib | recursion | 0.375 | 24.000 (64.00x) | 129.000 (344.00x) | 1.750 | 84.000 (48.00x) | 171.000 (97.71x) |
+| tail_recursion | tail calls | 0.500 | 136.000 (272.00x) | n/a | 11.000 | 527.000 (47.91x) | n/a |
+| closures_upvalue | closures / upvalues | 3.250 | 37.000 (11.38x) | 65.000 (20.00x) | 3.500 | 72.000 (20.57x) | 81.000 (23.14x) |
+| table_construct | table constructors | 0.313 | 54.000 (172.80x) | 71.000 (227.20x) | 10.000 | 153.000 (15.30x) | 154.000 (15.40x) |
+| table_hash | hash tables | 5.500 | 9.000 (1.64x) | 13.000 (2.36x) | 8.000 | 21.000 (2.63x) | 30.000 (3.75x) |
+| ipairs_loop | ipairs | 1.563 | 26.000 (16.64x) | 31.000 (19.84x) | 5.000 | 111.000 (22.20x) | 122.000 (24.40x) |
+| pairs_loop | pairs / next | 0.938 | 9.000 (9.60x) | 13.000 (13.87x) | 1.750 | 48.000 (27.43x) | 52.000 (29.71x) |
+| string_concat | string building | 2.250 | 7.000 (3.11x) | 14.000 (6.22x) | 3.500 | 18.000 (5.14x) | 22.000 (6.29x) |
+| string_ops | string library | 6.000 | 9.000 (1.50x) | 18.000 (3.00x) | 7.000 | 22.000 (3.14x) | 24.000 (3.43x) |
+| metatable_add | metatables | 0.023 | 18.000 (768.00x) | 35.000 (1493.33x) | 2.500 | 47.000 (18.80x) | 49.000 (19.60x) |
+| varargs | varargs | 3.750 | 299.000 (79.73x) | 563.000 (150.13x) | 18.000 | 885.000 (49.17x) | 901.000 (50.06x) |
+| sort_comparator | table.sort | 12.000 | 155.000 (12.92x) | 214.000 (17.83x) | 12.000 | 189.000 (15.75x) | 262.000 (21.83x) |
+| sieve | sieve | 1.500 | 20.000 (13.33x) | 27.000 (18.00x) | 4.500 | 75.000 (16.67x) | 81.000 (18.00x) |
+| matmul | matrix multiply | 0.438 | 17.000 (38.86x) | 26.000 (59.43x) | 3.500 | 65.000 (18.57x) | 78.000 (22.29x) |
+| quicksort | recursive sort | 7.000 | 69.000 (9.86x) | 164.000 (23.43x) | 15.000 | 305.000 (20.33x) | 336.000 (22.40x) |
+| json_encode | string serialisation | 1.000 | 5.000 (5.00x) | 5.000 (5.00x) | 2.750 | 11.000 (4.00x) | 10.000 (3.64x) |
+| binary_trees | allocation | 24.000 | 263.000 (10.96x) | 1168.000 (48.67x) | 31.000 | 882.000 (28.45x) | 1472.000 (47.48x) |
 
 ## Lua 5.4 (portability reference)
 
 | Workload | Category | Native | GoogiVM | Googi/Native |
 |---|---|---:|---:|---:|
-| arith_int | integer arithmetic | 17.000 | 378.000 (22.24x) | 22.24x |
-| arith_float | float math | 30.000 | 728.000 (24.27x) | 24.27x |
-| nbody_lite | float arrays | 10.000 | 282.000 (28.20x) | 28.20x |
-| memory_array | memory load/store | 18.000 | 232.000 (12.89x) | 12.89x |
-| branchy_collatz | branchy control flow | 22.000 | 293.000 (13.32x) | 13.32x |
-| calls_2arg | function calls | 17.000 | 103.000 (6.06x) | 6.06x |
-| calls_method | OOP / methods | 21.000 | 327.000 (15.57x) | 15.57x |
-| recursion_fib | recursion | 2.500 | 148.000 (59.20x) | 59.20x |
-| tail_recursion | tail calls | 16.000 | 773.000 (48.31x) | 48.31x |
-| closures_upvalue | closures / upvalues | 12.000 | 124.000 (10.33x) | 10.33x |
-| table_construct | table constructors | 36.000 | 268.000 (7.44x) | 7.44x |
-| table_hash | hash tables | 24.000 | 44.000 (1.83x) | 1.83x |
-| ipairs_loop | ipairs | 18.000 | 159.000 (8.83x) | 8.83x |
-| pairs_loop | pairs / next | 8.000 | 72.000 (9.00x) | 9.00x |
-| string_concat | string building | 8.000 | 39.000 (4.88x) | 4.88x |
-| string_ops | string library | 11.000 | 32.000 (2.91x) | 2.91x |
+| arith_int | integer arithmetic | 16.000 | 366.000 (22.88x) | 22.88x |
+| arith_float | float math | 25.000 | 723.000 (28.92x) | 28.92x |
+| nbody_lite | float arrays | 10.000 | 278.000 (27.80x) | 27.80x |
+| memory_array | memory load/store | 20.000 | 231.000 (11.55x) | 11.55x |
+| branchy_collatz | branchy control flow | 20.000 | 293.000 (14.65x) | 14.65x |
+| calls_2arg | function calls | 17.000 | 100.000 (5.88x) | 5.88x |
+| calls_method | OOP / methods | 21.000 | 325.000 (15.48x) | 15.48x |
+| recursion_fib | recursion | 2.500 | 149.000 (59.60x) | 59.60x |
+| tail_recursion | tail calls | 16.000 | 759.000 (47.44x) | 47.44x |
+| closures_upvalue | closures / upvalues | 8.000 | 132.000 (16.50x) | 16.50x |
+| table_construct | table constructors | 32.000 | 274.000 (8.56x) | 8.56x |
+| table_hash | hash tables | 24.000 | 48.000 (2.00x) | 2.00x |
+| ipairs_loop | ipairs | 16.000 | 158.000 (9.88x) | 9.88x |
+| pairs_loop | pairs / next | 7.000 | 66.000 (9.43x) | 9.43x |
+| string_concat | string building | 10.000 | 36.000 (3.60x) | 3.60x |
+| string_ops | string library | 10.000 | 27.000 (2.70x) | 2.70x |
 | metatable_add | metatables | 6.000 | 86.000 (14.33x) | 14.33x |
-| varargs | varargs | 39.000 | 1446.000 (37.08x) | 37.08x |
-| sort_comparator | table.sort | 12.000 | 350.000 (29.17x) | 29.17x |
-| sieve | sieve | 7.000 | 111.000 (15.86x) | 15.86x |
-| matmul | matrix multiply | 4.000 | 100.000 (25.00x) | 25.00x |
-| quicksort | recursive sort | 19.000 | 555.000 (29.21x) | 29.21x |
-| json_encode | string serialisation | 6.000 | 27.000 (4.50x) | 4.50x |
-| binary_trees | allocation | 86.000 | 1471.000 (17.10x) | 17.10x |
+| varargs | varargs | 39.000 | 1450.000 (37.18x) | 37.18x |
+| sort_comparator | table.sort | 12.000 | 356.000 (29.67x) | 29.67x |
+| sieve | sieve | 7.000 | 101.000 (14.43x) | 14.43x |
+| matmul | matrix multiply | 4.000 | 99.000 (24.75x) | 24.75x |
+| quicksort | recursive sort | 19.000 | 521.000 (27.42x) | 27.42x |
+| json_encode | string serialisation | 7.000 | 27.000 (3.86x) | 3.86x |
+| binary_trees | allocation | 75.000 | 1464.000 (19.52x) | 19.52x |
 
 ## Totals
 
 | Run | Engine | Total ms | Geomean ratio | Worst ratio |
 |---|---|---:|---:|---:|
-| luajit-jit-on | native | 102.855 | - | - |
-| luajit-jit-on | googi | 1527.000 | 22.07x | 694.86x (metatable_add) |
-| luajit-jit-on | fione | 4126.750 | 41.50x | 1742.00x (calls_2arg) |
-| luajit-jit-off | native | 233.500 | - | - |
-| luajit-jit-off | googi | 5073.000 | 16.12x | 49.71x (recursion_fib) |
-| luajit-jit-off | fione | 6810.000 | 20.08x | 131.25x (calls_2arg) |
-| lua54 | native | 449.500 | - | - |
-| lua54 | googi | 8148.000 | 13.58x | 59.20x (recursion_fib) |
+| luajit-jit-on | native | 99.805 | - | - |
+| luajit-jit-on | googi | 1534.000 | 21.43x | 768.00x (metatable_add) |
+| luajit-jit-on | fione | 3992.000 | 38.88x | 1660.00x (calls_2arg) |
+| luajit-jit-off | native | 229.750 | - | - |
+| luajit-jit-off | googi | 5114.000 | 16.20x | 49.17x (varargs) |
+| luajit-jit-off | fione | 6850.000 | 20.64x | 144.13x (calls_2arg) |
+| lua54 | native | 423.500 | - | - |
+| lua54 | googi | 8069.000 | 13.83x | 59.60x (recursion_fib) |
 
 ## Method
 

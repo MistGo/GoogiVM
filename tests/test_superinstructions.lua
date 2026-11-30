@@ -49,6 +49,24 @@ t[i], t[j] = t[j], t[i]
 return t[1], t[2], t[3]
 ]], P(30, 20, 10))
 
+    -- The fused indexed swap must keep the guest's access order: the RHS is
+    -- `t[j], t[i]`, so `__index` sees j first. A reversed order is invisible
+    -- on plain tables but observable through metamethods.
+    t:compare([[
+local log = {}
+local t = setmetatable({}, {
+    __index = function(_, k) log[#log + 1] = "g" .. k; return k end,
+    __newindex = function(tt, k, v) log[#log + 1] = "s" .. k; rawset(tt, k, v) end,
+})
+local i, j = 1, 4
+while i < j do
+    t[i], t[j] = t[j], t[i]
+    i = i + 1
+    j = j - 1
+end
+return i, j, table.concat(log, ",")
+]])
+
     -- Global field lookup: math.sqrt in the hot loop.
     t:expect([[
 local s = 0
@@ -590,6 +608,73 @@ for i = 1, 20 do
     s = s + math.floor(i / 3) + #string.format("%d", i) + string.byte("a")
 end
 return s
+]])
+
+    -- `t[k].field` reads must keep one `__index` call per level, in order.
+    t:compare([[
+local log = {}
+local inner = setmetatable({}, {
+    __index = function(_, k) log[#log + 1] = "f" .. k; return k * 10 end,
+})
+local outer = setmetatable({}, {
+    __index = function(_, k) log[#log + 1] = "i" .. k; return inner end,
+})
+local s = 0
+for i = 1, 3 do s = s + outer[i].x end
+return s, table.concat(log, ",")
+]])
+
+    -- `s = s + t[i].field` accumulation.
+    t:compare([[
+local t = {}
+for i = 1, 5 do t[i] = { x = i * i } end
+local s = 0
+for i = 1, 5 do s = s + t[i].x end
+return s
+]])
+
+    -- `x == nil` / `x ~= nil` conditions.
+    t:compare([[
+local t = { 1, 2, nil, 4 }
+local i, seen = 1, 0
+while true do
+    local v = t[i]
+    if v == nil then break end
+    if v ~= nil then seen = seen + v end
+    i = i + 1
+    if i > 10 then break end
+end
+return i, seen
+]])
+
+    -- A global function called directly, one and two arguments.
+    t:compare([[
+local out = {}
+function pack1(x) return x .. "!" end
+function pack2(x, y) return x + y end
+local s = 0
+for i = 1, 5 do s = s + pack2(i, pack1(i):len()) end
+return s
+]])
+
+    -- Three-argument global field calls and an expression argument.
+    t:compare([[
+local s = 0
+for i = 1, 10 do
+    s = s + math.max(i, 2, 3) + math.floor(i * 1.5) - math.min(i / 2, 4)
+end
+return s
+]])
+
+    -- `while true` with `break` must not evaluate a condition.
+    t:compare([[
+local i, s = 0, 0
+while true do
+    i = i + 1
+    s = s + i
+    if i >= 7 then break end
+end
+return i, s
 ]])
 
     t:compare([[

@@ -77,8 +77,8 @@ for i = 1, 3 do t[i] = i * 10 end
 local g = function() return t end   -- captures t, turning it into a cell
 ```
 
-The regular regression suite is green: **18,749 checks on LuaJIT, 18,725 on
-Lua 5.4**.
+The regular regression suite is green: **18,773 checks on LuaJIT, 18,749 on
+Lua 5.4**, and the same 18,773 on PUC Lua 5.1.
 
 ### GC/weak-table issue in detail
 
@@ -188,43 +188,48 @@ native/GoogiVM/FiOne comparison is in [`BENCHMARKS.md`](BENCHMARKS.md).
 
 ---
 
-## 3. Top three bottlenecks and proposed superinstructions
+## 3. Bottlenecks: what was fixed, what remains
 
-### 1. Call/return path (`fib(30)`, closures)
+Dispatches per loop iteration are the currency here. Everything below was
+measured with `benchmarks/pipeline/profile.lua` on LuaJIT `-joff`.
 
-Profile: `RET`, `CALLD`, `MARK`, `GETUPVAL` and the compare branch each take
-~14% of `fib`; closures show `GETUPVAL` at 22% and `RET`/`CALLD`/`MARK` at 11%
-each. The per-call frame setup dominates, not arithmetic.
+### Fixed
 
-- `CALL_U_RR1`/`CALL_R_RR1` exist but do not fire for the recursive `fib`
-  pattern (the callee is an upvalue reached through a `GETUPVAL`). Add a
-  `GETUPVAL`-aware call fusion (`CALL_UV_R1`) that skips `GETUPVAL` + `MARK`.
-- Skip `MARK` when the call site already has a fixed result count (a normal
-  expression position), keeping it only for multi-return contexts.
-- Expected: 1.3–1.5x on call-heavy code.
+| Pattern | Before | After | Change |
+|---|---:|---:|---|
+| `s = s + t[i]` (numeric `for`) | 6 | 2 | `FORLOOP_ADD_INDEX` now fires after `compact_nops` (2-slot `MOVLOCAL`) |
+| `t[i] = i` (numeric `for`) | 6 | 2 | `FORLOOP_SETINDEX*` body fold |
+| `s = s + t[i].x` | 8 | 5 | `INDEX_FIELD` / `ASSIGN_INDEX_FIELD` |
+| `s = s + math.floor(i / 3)` | 8 | 5 | `CALL_GF_S1` folds the argument's arithmetic into the call |
+| `#string.sub(s, 2, 4)` | 9 | 5 | `CALL_GF_3` |
+| `k = next(t, k); if k == nil then break end` | 13 | 6 | `CALL_G_RR2`, `JMPNNIL_LOCAL`, one `CLEARREG` per loop instead of per iteration |
+| `while true do ... end` | 2 extra per iteration | 0 | constant-true condition is no longer tested |
+| `while i < j do t[i], t[j] = t[j], t[i]; i = i + 1; j = j - 1 end` | 8 | 1 | `SWAP_INDEX_STEP` |
 
-### 2. Loop compare / back-edge (`sieve`, float math)
+`SWAP_INDEX` and `SWAP_INDEX_STEP` also had their two table reads in the wrong
+order (`t[i]` before `t[j]`), which was observable through `__index`; both now
+read in source order.
 
-Profile: sieve is 48.5% `FORLOOP_SETTRUE`; float is five dispatches per
-iteration (`MUL_RK`, `PUSH_OP_KS`, `SETLOCAL`, `JMPF_CMP_RK`, `FORLOOP_MOV`).
+### Remaining
 
-- Fold `JMPF_CMP_RK` into the numeric-for back-edge: one `FORLOOP_CMP_RK`
-  that performs the step, the comparison and the branch.
-- Add `MUL_ADD_SETLOCAL_K` for `dest = a * k + c` (the float inner update),
-  replacing `MUL_RK` + `PUSH_OP_KS` + `SETLOCAL`.
-- Expected: 10–20% on sieve and float loops.
+1. **Call/return path (`fib`, closures).** `RET`, `CALLD`, `MARK` and
+   `GETUPVAL` still each take ~14% of `fib`. `CALL_U_RR1` does not fire for the
+   recursive `fib` shape because the callee arrives through `GETUPVAL`; a
+   `GETUPVAL`-aware call fusion and skipping `MARK` for fixed-result calls are
+   the next step. Expected 1.3-1.5x on call-heavy code.
+2. **Condition chains (`(a and b) or c`).** `if i > 10 and i < 50 or i > 90`
+   still costs three conditional dispatches per iteration because the `and`
+   result is materialised as a boolean and re-tested by a plain `TESTT`.
+   A `TESTT`-consuming fold would remove one dispatch.
+3. **Numeric back-edge with a branch body.** A loop whose first body statement
+   is an `if` cannot fold into `FORLOOP`, so the step still costs one dispatch.
+   A `FORLOOP` + compare fusion would cover it.
+4. **Varargs.** `...` expansion copies every argument per use; the `select`
+   fast path is in place (`varargs` is ~49x native on JIT-off).
+5. **Table access.** `binary-trees` and table-heavy code still pay for
+   `FIELD`/`INDEX`/`SELF`; monomorphic inline caches (one `(table, key)` check
+   per site) would help OOP-heavy workloads.
 
-### 3. Varargs and table access
-
-The unified suite still shows `varargs` at ~44x native; the `select(...)`
-fast path is in place, but `...` expansion copies every argument per use.
-`binary-trees` and table-heavy code pay for `GETTABLE`/`SETTABLE`/`SELF`.
-
-- Add a `VARARG` fast path for the common `select(k, ...)` shape that reads
-  directly from `va` without pushing all arguments.
-- Monomorphic inline caches for `GETGLOBAL`/`SELF`/`GETFIELD`: one
-  `(table, key) -> value` check per site.
-- Expected: 1.3–2x on OOP/table-heavy workloads.
 
 ---
 
