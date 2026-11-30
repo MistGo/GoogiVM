@@ -54,6 +54,8 @@ return function(t)
             { 96, "PUSH_CALL_FN", "local function f(a,b,c) if a then return a+b+c end return 0 end local r = f(1,2,3) return r" },
             { 97, "ASSIGN_MUL_ADD_K", "local x=1.0 for i=1,3 do x = x * 1.5 + 0.25 end return x" },
             { 234, "TAIL_CALL_UV3", "local function loop(i,n,a) if i>n then return a end return loop(i+1,n,a+i) end return loop(1,5,0)" },
+            { 235, "ACC_MUL_INDEX2_FORLOOP", "local a,b,j={1,2},{[1]={3,4},[2]={5,6}},1 local s=0 for k=1,2 do s=s+a[k]*b[k][j] end return s" },
+            { 236, "ACC_INDEX2_INDEX2_FORLOOP", "local a,b,j={{1,2},{3,4}},{{5,6},{7,8}},1 local s=0 for k=1,2 do s=s+a[k][k]*b[k][j] end return s" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -881,6 +883,95 @@ local function boom(a, b, c) return a + b + c + nil end
 local function entry(x) return boom(x, x, x) end
 local ok, err = pcall(entry, 1)
 return ok, type(err)
+]])
+
+    -- `ACC_MUL_INDEX2_FORLOOP`: two-level accumulation. The reads must happen
+    -- in source order, and a metamethod on either table has to be honoured.
+    t:compare([[
+local a = { 1, 2, 3 }
+local b = { [1] = { 10, 20 }, [2] = { 30, 40 }, [3] = { 50, 60 } }
+local j = 2
+local s = 0
+for k = 1, 3 do s = s + a[k] * b[k][j] end
+return s
+]])
+
+    t:compare([[
+local log = {}
+local t1 = setmetatable({}, {
+    __index = function(_, k) log[#log + 1] = "a" .. k; return k end,
+})
+local t2 = setmetatable({}, {
+    __index = function(_, k) log[#log + 1] = "b" .. k; return t1 end,
+})
+local s = 0
+for k = 1, 3 do s = s + t1[k] * t2[k][1] end
+return s, table.concat(log, ",")
+]])
+
+    t:compare([[
+local a = { 5, 6, 7, 8 }
+local b = { [1] = { 1 }, [2] = { 2 }, [3] = { 3 }, [4] = { 4 } }
+local s = 0
+for k = 4, 1, -1 do s = s + a[k] * b[k][1] end
+return s
+]])
+
+    -- `ACC_INDEX2_INDEX2_FORLOOP`: the canonical `s = s + a[i][k] * b[k][j]`
+    -- inner loop. Both two-level reads must happen in source order.
+    t:compare([[
+local a, b = {}, {}
+for i = 1, 4 do
+    a[i], b[i] = {}, {}
+    for j = 1, 4 do
+        a[i][j] = i + j * 2
+        b[i][j] = i * 3 - j
+    end
+end
+local out = {}
+for i = 1, 4 do
+    for j = 1, 4 do
+        local s = 0
+        for k = 1, 4 do s = s + a[i][k] * b[k][j] end
+        out[#out + 1] = s
+    end
+end
+return table.concat(out, ",")
+]])
+
+    t:compare([[
+local log = {}
+local a = setmetatable({}, {
+    __index = function(_, i)
+        log[#log + 1] = "row" .. i
+        return setmetatable({}, {
+            __index = function(_, k) log[#log + 1] = "a" .. k; return k end,
+        })
+    end,
+})
+local b = setmetatable({}, {
+    __index = function(_, k)
+        log[#log + 1] = "b" .. k
+        return setmetatable({}, {
+            __index = function(_, j) log[#log + 1] = "b" .. k .. j; return 1 end,
+        })
+    end,
+})
+local s = 0
+for k = 1, 2 do s = s + a[3][k] * b[k][4] end
+return s, table.concat(log, ",")
+]])
+
+    t:compare([[
+local a = { { 1, 2 }, { 3, 4 } }
+local b = { { 5, 6 }, { 7, 8 } }
+local total = 0
+for i = 2, 1, -1 do
+    local s = 100
+    for k = 2, 1, -1 do s = s + a[i][k] * b[k][i] end
+    total = total + s
+end
+return total
 ]])
 
     t:compare([[

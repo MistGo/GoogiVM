@@ -282,7 +282,14 @@ local FOP = {
     CALL_UV_S1 = 233,
     -- `return f(a, b, c)` for an upvalue `f`: the whole tail call, including
     -- the frame switch, in one dispatch.
-    TAIL_CALL_UV3 = 234,    -- `select(k, ...)` answered straight from the vararg table. Reuses the
+    TAIL_CALL_UV3 = 234,
+    -- `acc = acc + t1[k] * t2[k][j]` plus the numeric-for step (matmul inner
+    -- loop), with the intermediate values kept in handler locals.
+    ACC_MUL_INDEX2_FORLOOP = 235,
+    -- `acc = acc + t1[i][k] * t2[k][j]`, the two-level-index form of the same
+    -- inner loop, plus the numeric-for step.
+    ACC_INDEX2_INDEX2_FORLOOP = 236,
+    -- `select(k, ...)` answered straight from the vararg table. Reuses the
     -- retired 95 slot so the dispatch tree needs no new top-level branch.
     CALL_SELECT_V = 95,
     -- Push a known callee and record the call register in one dispatch
@@ -3656,6 +3663,65 @@ run_closure = function(fn, trace, ...)
                                                     top = top + 1
                                                     S[top] = a3
                                                     pc = pc + C[pc + 2] - 4
+                                                end
+                                            elseif op == 235 then
+                                                -- `acc = acc + t1[k] * t2[k][j]`
+                                                -- followed by the numeric-for
+                                                -- step. The reads stay in
+                                                -- source order; nothing touches
+                                                -- the expression stack.
+                                                local acc = base + C[pc + 1] - 1
+                                                local t1 = S[base + C[pc + 2] - 1]
+                                                local t2 = S[base + C[pc + 3] - 1]
+                                                local k = S[base + C[pc + 4] - 1]
+                                                local j = S[base + C[pc + 5] - 1]
+                                                local accv = S[acc]
+                                                local a = t1[k]
+                                                local v = t2[k][j]
+                                                S[acc] = accv + a * v
+                                                local r = base + C[pc + 6] - 1
+                                                local step = S[r + 2]
+                                                local limit = S[r + 1]
+                                                local idx = S[r] + step
+                                                if (step > 0 and idx <= limit) or
+                                                   (step < 0 and idx >= limit) then
+                                                    S[r] = idx
+                                                    S[base + C[pc + 7] - 1] = idx
+                                                    local nxt = C[pc + 8]
+                                                    if nxt ~= pc then pc = nxt end
+                                                else
+                                                    pc = pc + C[pc + 9]
+                                                end
+                                            elseif op == 236 then
+                                                -- `acc = acc + t1[i][k] *
+                                                -- t2[k][j]` plus the numeric-for
+                                                -- step. Both two-level reads
+                                                -- happen in source order and
+                                                -- never touch the expression
+                                                -- stack.
+                                                local acc = base + C[pc + 1] - 1
+                                                local t1 = S[base + C[pc + 2] - 1]
+                                                local t2 = S[base + C[pc + 3] - 1]
+                                                local i = S[base + C[pc + 4] - 1]
+                                                local k1 = S[base + C[pc + 5] - 1]
+                                                local k2 = S[base + C[pc + 6] - 1]
+                                                local j = S[base + C[pc + 7] - 1]
+                                                local accv = S[acc]
+                                                local x = t1[i][k1]
+                                                local y = t2[k2][j]
+                                                S[acc] = accv + x * y
+                                                local r = base + C[pc + 8] - 1
+                                                local step = S[r + 2]
+                                                local limit = S[r + 1]
+                                                local idx = S[r] + step
+                                                if (step > 0 and idx <= limit) or
+                                                   (step < 0 and idx >= limit) then
+                                                    S[r] = idx
+                                                    S[base + C[pc + 9] - 1] = idx
+                                                    local nxt = C[pc + 10]
+                                                    if nxt ~= pc then pc = nxt end
+                                                else
+                                                    pc = pc + C[pc + 11]
                                                 end
                                             else
                                                 error("bad fused bytecode", 0)
@@ -7432,6 +7498,69 @@ local function custom_loadstring(source, env, opts)
                             end
                         end
                     end
+                end
+            end
+
+            -- `acc = acc + t1[k] * t2[k][j]` + numeric-for step (matmul inner
+            -- loop): GETLOCAL; INDEX_RR; INDEX_INDEX_RR; MUL_ADD_SETLOCAL_FORLOOP.
+            -- Runs last: INDEX_INDEX_RR is created by a later pass than the
+            -- arithmetic chain fusions.
+            for pc = 1, n, 4 do
+                if not dead[pc] and pc + 48 <= n and
+                   co[pc] == GETLOCAL and
+                   not dead[pc + 4] and co[pc + 4] == FOP.INDEX_RR and
+                   not dead[pc + 16] and co[pc + 16] == FOP.INDEX_INDEX_RR and
+                   not dead[pc + 36] and co[pc + 36] == FOP.MUL_ADD_SETLOCAL_FORLOOP and
+                   co[pc + 37] == co[pc + 1] and
+                   co[pc + 6] == co[pc + 18] and co[pc + 39] == co[pc + 6] and
+                   no_targets(pc, 13) then
+                    local acc = co[pc + 1]
+                    local t1 = co[pc + 5]
+                    local t2 = co[pc + 17]
+                    local k = co[pc + 6]
+                    local j = co[pc + 19]
+                    local ctrl = co[pc + 38]
+                    local var = co[pc + 39]
+                    put(pc, FOP.ACC_MUL_INDEX2_FORLOOP, acc, t1, t2, 13)
+                    co[pc + 4] = k
+                    co[pc + 5] = j
+                    co[pc + 6] = ctrl
+                    co[pc + 7] = var
+                    co[pc + 8] = co[pc + 40]
+                    co[pc + 9] = 52
+                end
+            end
+
+            -- `acc = acc + t1[i][k] * t2[k][j]` + numeric-for step (canonical
+            -- matmul inner loop): GETLOCAL; INDEX_INDEX_RR; INDEX_INDEX_RR;
+            -- MUL_ADD_SETLOCAL_FORLOOP.
+            for pc = 1, n, 4 do
+                if not dead[pc] and pc + 56 <= n and
+                   co[pc] == GETLOCAL and
+                   not dead[pc + 4] and co[pc + 4] == FOP.INDEX_INDEX_RR and
+                   not dead[pc + 24] and co[pc + 24] == FOP.INDEX_INDEX_RR and
+                   not dead[pc + 44] and co[pc + 44] == FOP.MUL_ADD_SETLOCAL_FORLOOP and
+                   co[pc + 45] == co[pc + 1] and
+                   no_targets(pc, 15) then
+                    local acc = co[pc + 1]
+                    local t1 = co[pc + 5]
+                    local i = co[pc + 6]
+                    local k1 = co[pc + 7]
+                    local t2 = co[pc + 25]
+                    local k2 = co[pc + 26]
+                    local j = co[pc + 27]
+                    local ctrl = co[pc + 46]
+                    local var = co[pc + 47]
+                    local nxt = co[pc + 48]
+                    put(pc, FOP.ACC_INDEX2_INDEX2_FORLOOP, acc, t1, t2, 15)
+                    co[pc + 4] = i
+                    co[pc + 5] = k1
+                    co[pc + 6] = k2
+                    co[pc + 7] = j
+                    co[pc + 8] = ctrl
+                    co[pc + 9] = var
+                    co[pc + 10] = nxt
+                    co[pc + 11] = 60
                 end
             end
 
