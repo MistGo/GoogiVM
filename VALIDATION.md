@@ -77,8 +77,8 @@ for i = 1, 3 do t[i] = i * 10 end
 local g = function() return t end   -- captures t, turning it into a cell
 ```
 
-The regular regression suite is green: **18,801 checks on LuaJIT, 18,777 on
-Lua 5.4**, and the same 18,801 on PUC Lua 5.1.
+The regular regression suite is green: **18,806 checks on LuaJIT, 18,782 on
+Lua 5.4**, and the same 18,806 on PUC Lua 5.1.
 
 ### GC/weak-table issue in detail
 
@@ -148,23 +148,23 @@ The Benchmarks Game cases share one `benchreal.lua` compile (24 ms).
 
 | Workload | Native exec | VM exec | Ratio |
 |---|---:|---:|---:|
-| nbody | 35 | 945 | 27.0x |
-| spectral-norm | 80 | 1105 | 13.8x |
-| mandelbrot | 14 | 379 | 27.1x |
-| binary-trees | 7 | 190 | 27.1x |
-| fannkuch-redux | 1 | 36 | 36.0x |
+| nbody | 35 | 948 | 27.1x |
+| spectral-norm | 77 | 1095 | 14.2x |
+| mandelbrot | 13 | 380 | 29.2x |
+| binary-trees | 8 | 186 | 23.3x |
+| fannkuch-redux | 1 | 35 | 35.0x |
 | pidigits | 1 | 26 | 26.0x |
-| fasta | 10 | 214 | 21.4x |
+| fasta | 9 | 214 | 23.8x |
 | k-nucleotide | 1 | 24 | 24.0x |
-| reverse-complement | 2 | 26 | 13.0x |
+| reverse-complement | 3 | 24 | 8.0x |
 | regex-redux | 2 | 4 | 2.0x |
-| micro-sieve-100k | 2 | 37 | 18.5x |
-| micro-fib-30 | 31 | 1258 | 40.6x |
-| micro-closures-1m | 9 | 546 | 60.7x |
-| micro-float-5m | 32 | 1295 | 40.5x |
+| micro-sieve-100k | 3 | 36 | 12.0x |
+| micro-fib-30 | 32 | 1304 | 40.8x |
+| micro-closures-1m | 8 | 600 | 75.0x |
+| micro-float-5m | 29 | 1252 | 43.2x |
 
-Total: native **227 ms**, GoogiVM **6,085 ms** — **26.8x**.
-The VM compile time is 12 ms for `benchreal.lua` and ≤1 ms per microbenchmark.
+Total: native **222 ms**, GoogiVM **6,128 ms** — **27.6x**.
+The VM compile time is 13 ms for `benchreal.lua` and ≤1 ms per microbenchmark.
 
 ### MIPS (guest dispatches per second)
 
@@ -173,10 +173,10 @@ an instrumented VM, divided by the uninstrumented time):
 
 | Microbenchmark | Dispatches | Clean ms | Mdispatches/s |
 |---|---:|---:|---:|
-| sieve 100k | 614,022 | 36 | 17.1 |
-| `fib(30)` | 10,770,158 | 1296 | 8.3 |
-| 1M closure upvalues | 9,000,022 | 621 | 14.5 |
-| 5M float iterations | 25,000,011 | 1250 | 20.0 |
+| sieve 100k | 614,022 | 37 | 16.6 |
+| `fib(30)` | 10,770,158 | 1270 | 8.5 |
+| 1M closure upvalues | 9,000,022 | 592 | 15.2 |
+| 5M float iterations | 25,000,011 | 1252 | 20.0 |
 
 `fib(30)` moves fewer but heavier dispatches after `CALL_UV_S1`: 18.8M simple
 dispatches became 10.8M that each perform the argument's arithmetic and the
@@ -209,6 +209,7 @@ measured with `benchmarks/pipeline/profile.lua` on LuaJIT `-joff`.
 | `while true do ... end` | 2 extra per iteration | 0 | constant-true condition is no longer tested |
 | `while i < j do t[i], t[j] = t[j], t[i]; i = i + 1; j = j - 1 end` | 8 | 1 | `SWAP_INDEX_STEP` |
 | `fib(n - 1) + fib(n - 2)` | 6 per call | 3 per call | `CALL_UV_S1` folds `GETUPVAL` + `MARK` + the argument's arithmetic + `CALLD`; fib(30) drops from 18,847,766 dispatches to 10,770,158 |
+| `for i = 1, n do s = s + select(i, ...) end` | O(n) argument expansion per call | one `va[i]` read | `CALL_SELECT_V` answers `select` from the vararg table; the varargs workload drops from 891 ms to 569 ms |
 
 `SWAP_INDEX` and `SWAP_INDEX_STEP` also had their two table reads in the wrong
 order (`t[i]` before `t[j]`), which was observable through `__index`; both now

@@ -280,6 +280,9 @@ local FOP = {
     -- `f(<a op b>)` where `f` is an upvalue: the argument's arithmetic is
     -- folded into the call (the recursive `fib` shape).
     CALL_UV_S1 = 233,
+    -- `select(k, ...)` answered straight from the vararg table. Reuses the
+    -- retired 95 slot so the dispatch tree needs no new top-level branch.
+    CALL_SELECT_V = 95,
 
 }
 
@@ -1303,6 +1306,69 @@ run_closure = function(fn, trace, ...)
                                         local t = S[base + C[pc + 1] - 1]
                                         t[K[C[pc + 2]]] = K[C[pc + 3]]
                                         pc = pc + 16
+                                    elseif op == 95 then
+                                        -- `select(k, ...)`: answer from the
+                                        -- vararg table instead of expanding
+                                        -- every argument onto the stack.
+                                        local f = e[K[C[pc + 1]]]
+                                        local kd = C[pc + 2]
+                                        local k = (kd > 0) and S[base + kd - 1] or K[-kd]
+                                        local nres = C[pc + 3]
+                                        local nv = va and va.n or 0
+                                        if select and f == select then
+                                            if k == "#" then
+                                                if nres ~= 0 then
+                                                    top = top + 1
+                                                    S[top] = nv
+                                                    for j = 2, nres do
+                                                        top = top + 1
+                                                        S[top] = nil
+                                                    end
+                                                end
+                                            else
+                                                local idx
+                                                if type(k) == "number" then
+                                                    local kk = (k < 0) and math.ceil(k) or math.floor(k)
+                                                    if kk < 0 then idx = nv + kk + 1 else idx = kk end
+                                                else
+                                                    last_native_fn = f
+                                                    error("bad argument #1 to 'select' (number expected, got " ..
+                                                        type(k) .. ")", 0)
+                                                end
+                                                if idx < 1 then
+                                                    last_native_fn = f
+                                                    error("bad argument #1 to 'select' (index out of range)", 0)
+                                                end
+                                                if nres ~= 0 then
+                                                    local count = nv - idx + 1
+                                                    if count < 0 then count = 0 end
+                                                    local want = nres
+                                                    if nres < 0 then want = count end
+                                                    for j = 1, want do
+                                                        top = top + 1
+                                                        if j <= count then
+                                                            S[top] = va[idx + j - 1]
+                                                        else
+                                                            S[top] = nil
+                                                        end
+                                                    end
+                                                end
+                                            end
+                                            pc = pc + 20
+                                        else
+                                            -- Not the host `select`: rebuild the
+                                            -- original MARK/VARARG/CALLD stack.
+                                            top = top + 1
+                                            S[top] = f
+                                            S[base + C[pc + 5] - 1] = top
+                                            top = top + 1
+                                            S[top] = k
+                                            for j = 1, nv do
+                                                top = top + 1
+                                                S[top] = va[j]
+                                            end
+                                            pc = pc + 16
+                                        end
                                     else
                                         error("bad fused bytecode", 0)
                                     end
@@ -6380,6 +6446,22 @@ local function custom_loadstring(source, env, opts)
                             co[pc + 7] = nres
                         end
                     end
+                end
+            end
+
+            -- `select(k, ...)`: GETGLOBAL select; MARK; k; VARARG -1; CALLD
+            for pc = 1, n, 4 do
+                if not dead[pc] and co[pc] == GETGLOBAL and
+                   owner and owner.consts and owner.consts[co[pc + 1]] == "select" and
+                   not dead[pc + 4] and co[pc + 4] == MARK and co[pc + 6] == 0 and
+                   (co[pc + 8] == GETLOCAL or co[pc + 8] == LOADK) and
+                   pc + 16 <= n and not dead[pc + 12] and
+                   co[pc + 12] == VARARG and co[pc + 13] == -1 and
+                   not dead[pc + 16] and co[pc + 16] == CALLD and
+                   co[pc + 17] == co[pc + 5] and co[pc + 19] == 0 and
+                   no_targets(pc, 5) then
+                    local kd = (co[pc + 8] == GETLOCAL) and co[pc + 9] or -co[pc + 9]
+                    put(pc, FOP.CALL_SELECT_V, co[pc + 1], kd, co[pc + 18], 5)
                 end
             end
 

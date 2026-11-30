@@ -130,6 +130,7 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `226–227` | `INDEX_FIELD`, `ASSIGN_INDEX_FIELD` | `t[k].field` read, and `dest = dest + t[k].field`, each in one dispatch |
 | `228–229` | `CALL_GF_3`, `CALL_GF_S1` | Three-argument global-field call, and a global-field call whose single argument is the result of a fused arithmetic instruction (`math.floor(i / 3)`) |
 | `230` | `JMPNNIL_LOCAL` | `x ~= nil` branch; `JMPNIL_LOCAL` covers `x == nil` and may now carry its slot count in `C` |
+| `95` | `CALL_SELECT_V` | `select(k, ...)` answered straight from the vararg table — no `VARARG` expansion, so a `select(i, ...)` loop is O(n) instead of O(n²). Uses a retired number, like `CLEARREG`, so the dispatch tree keeps its shape; a non-host `select` falls back to the ordinary call path |
 | `231–233` | `CALL_G_RR1`, `CALL_G_RR2`, `CALL_UV_S1` | Direct call of a global function with one or two register arguments (`next(t, k)`), and of an upvalue with a single expression argument (`fib(n - 1)`), both in one dispatch |
 
 Opcode `197` is `CLEARREG`: it nils a range of registers (`A` = first slot,

@@ -50,6 +50,7 @@ return function(t)
             { 231, "CALL_G_RR1", "next1=function(x) return x end local a=1 local r=next1(a) return r" },
             { 232, "CALL_G_RR2", "next2=function(x,y) return x+y end local a,b=1,2 local r=next2(a,b) return r" },
             { 233, "CALL_UV_S1", "local function f(n) if n<2 then return n end return f(n-1)+f(n-2) end return f(6)" },
+            { 95, "CALL_SELECT_V", "local function f(...) local a = select(1, ...) return a end return f(1,2)" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -775,6 +776,39 @@ local function scale(x) return x * K end
 local s = 0
 for i = 1, 5 do s = s + scale(i + K) end
 return s
+]])
+
+    -- `select(k, ...)` answered from the vararg table: index, "#", negative
+    -- index, an out-of-range index, and a shadowed `select` that must take the
+    -- ordinary call path.
+    t:compare([[
+local function all(...)
+    local n = select("#", ...)
+    local out = {}
+    for i = 1, n do out[i] = select(i, ...) end
+    return table.concat(out, ","), select(-1, ...), select(99, ...)
+end
+return all(4, nil, 6, "x")
+]])
+
+    t:compare([[
+local function pick(...) return select(2, ...) end
+local a, b = pick(10, 20, 30)
+return a, b
+]])
+
+    t:compare([[
+local function shadowed(...)
+    local select = function(...) return "shadow" end
+    return select(1, ...)
+end
+return shadowed(1, 2)
+]])
+
+    t:compare([[
+local callit = select
+local function relay(...) return callit(2, ...) end
+return relay("a", "b", "c")
 ]])
 
     t:compare([[

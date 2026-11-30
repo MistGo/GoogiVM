@@ -109,11 +109,11 @@ On the current breadth suite GoogiVM leads in almost every category:
   callbacks), metatables, `ipairs`/`pairs`, recursion, allocation
   (`binary_trees`), `calls_2arg` (about 14-50x), varargs, hash-table access,
   memory-array loops, table constructors and string building.
-- FiOne remains slightly ahead only on `json_encode` (10 ms vs 11 ms JIT off,
-  both 5 ms JIT on).
+- FiOne remains ahead only on `json_encode` (11 ms vs 12 ms JIT off; GoogiVM
+  leads 4.0 ms vs 4.25 ms JIT on).
 
-Aggregate totals favour GoogiVM (4932 ms vs 6688 ms JIT off, geomean 15.26x vs
-19.62x), but the per-category table is the useful signal. Do not quote a single
+Aggregate totals favour GoogiVM (4616 ms vs 6679 ms JIT off, geomean 15.27x vs
+19.85x), but the per-category table is the useful signal. Do not quote a single
 aggregate as "faster than FiOne" without the category breakdown.
 
 
