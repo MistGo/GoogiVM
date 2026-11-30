@@ -118,6 +118,14 @@ point is `Scripts/Computer/LuaVM/LuaVM.lua`:
    around each `require`, and defaults to `/Main.lua` in `reset()`.
 5. `Computer.lua` trims an LBI-specific prefix from runtime errors
    (`result:sub(63)`); the port only trims when `[path "..."]` is present.
+6. `GoogiVM.lua` is a verbatim copy of `custom_loadstring_full.lua` plus the
+   single global publish line. After a VM change, re-copy the file and append
+   `GoogiLoadString = custom_loadstring`; a stale copy silently runs the old
+   bytecode compiler, so the in-game numbers would describe the wrong build.
+   Bump the `G1:` cache prefix in `LuaVM.lua` when the bytecode format changes
+   (a new fused opcode), and update the expected tag in `smoke_port.lua` to
+   match; the cache stores source, but the tag is what invalidates the old
+   entry.
 
 Backups are kept next to the originals as `LuaVM.lua.orig` and
 `Computer.lua.orig`. `LuaVM/smoke_port.lua` is a host-side smoke test (run it
@@ -162,6 +170,60 @@ and `table_nested_50k` (1.17x), `loop_sum_1m` (1.13x), `loop_add_const_1m`
 `loop_sub_1m` (1.01x). These are the same shapes analysed earlier: the
 bundled VM's loop/branch bodies are slightly tighter, while GoogiVM's call
 and closure paths are far ahead.
+
+### Follow-up: branch work and table constructors
+
+Same harness and host after commits `2cfd24b` (branch work) and `991f3c4`
+(`t[k] = {field=…}` superblock), with fresh ScrapComputers runs from the same
+session (`SAMPLES = 2` everywhere). Logs:
+`raw/50-case-googivm-jitoff-newmod-and2.txt`,
+`raw/50-case-googivm-jitoff-newmod-nested.txt`,
+`raw/50-case-scrapcomputers-jitoff-newmod-and2.txt`.
+
+| | GoogiVM | ScrapComputers | SCVM / GoogiVM |
+|---|---:|---:|---:|
+| Suite total | **2.126 s** | **9.703 s** | **4.56x** |
+| Cases won | | | **43 / 50** |
+
+`table_nested_50k` 28 -> **17 ms** (SCVM 20 ms) after the constructor
+superblock was revived, and `branch_and_or_100k` 37 -> 35 ms (SCVM 29 ms).
+GoogiVM is still behind on seven tight loop/branch cases, all within
+0.83x-0.97x: `branch_and_or_100k` (29 vs 35), `repeat_sum_100k` (14 vs 16),
+`loop_break_100k` (7.5 vs 8.25), `multi_assign_100k` (16 vs 17),
+`loop_add_const_1m` (72 vs 75), `loop_sum_100k` and `loop_sum_1m` (72 vs 74).
+
+ScrapComputers' own total moved 10.811 -> 9.703 s between runs (closures
+1 782 vs 2 245 ms), so single-run ratios carry roughly 10% drift; the case
+deltas are the reliable signal. The `table_nested` win is large per case but
+small in the suite total because that case is only ~1% of it.
+
+## Third engine: SComputers (FiOne)
+
+A separate mod, `SComputers`, ships a FiOne-based VM with the author's own
+tuning. Same guest script, same harness, JIT off, `SAMPLES = 2`; log:
+`raw/50-case-scomputers-jitoff.txt`.
+
+| Engine | Suite total | vs GoogiVM |
+|---|---:|---:|
+| **GoogiVM** | **2.126 s** | — |
+| SComputers (FiOne) | 7.426 s | 3.49x slower |
+| ScrapComputers (previous run) | 9.703 s | 4.56x slower |
+
+GoogiVM wins 42 of 50 cases. SComputers is ahead on five:
+
+| Case | SComputers | GoogiVM | SC / GVM |
+|---|---:|---:|---:|
+| `branch_and_or_100k` | 23 ms | 35 ms | 0.66x |
+| `string_concat_10k` | 6 ms | 13 ms | 0.46x |
+| `repeat_sum_100k` | 12 ms | 16 ms | 0.75x |
+| `closures_create_100k` | 42 ms | 56 ms | 0.75x |
+| `loop_break_100k` | 7 ms | 8.25 ms | 0.85x |
+
+The call paths still dominate the gap in GoogiVM's favour: `calls_twoarg_1m`
+1 449 vs 75 ms (19.3x), `calls_simple_1m` 1 337 vs 75 ms (17.8x),
+`closure_upvalue_1m` 1 551 vs 234 ms (6.6x). Compilation happens before the
+timed loop in this harness, so these numbers are runtime-only for every
+engine.
 
 ## Caveats
 

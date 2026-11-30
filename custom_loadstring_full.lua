@@ -295,6 +295,15 @@ local FOP = {
     -- The nbody velocity update: `v[i] += d * inv` and `v[j] -= d * inv` for
     -- the x, y and z axes, in one dispatch.
     NBODY_UPDATE6 = 238,
+    -- `A and B` as one branch: two comparisons with short-circuit, jumping to
+    -- the body only when both hold. Kind/length live in the dead slots.
+    JMPF_AND2 = 239,
+    -- Indexed-store target plumbing: `GETLOCAL t; MOVLOCAL kt,k; SETLOCAL bt`
+    -- and `GETLOCAL v; CLEARREG; SETINDEX bt,kt`. Split from the value
+    -- expression, so they cover table constructors, calls and arithmetic
+    -- alike.
+    INDEX_TARGET_PREP = 240,
+    INDEX_STORE = 241,
     -- `select(k, ...)` answered straight from the vararg table. Reuses the
     -- retired 95 slot so the dispatch tree needs no new top-level branch.
     CALL_SELECT_V = 95,
@@ -331,9 +340,10 @@ if type(jit) == "table" and jit.off then
 end
 
 -- Ordered comparisons on two numbers are the overwhelmingly common case inside
--- hot loops. Doing them inline keeps those loops traceable by LuaJIT instead of
--- bouncing through the jit-disabled compare_op on every iteration. Anything
--- else (strings, metamethods) still goes through compare_op unchanged.
+-- hot loops. The branch handlers below inline the numeric test (see the
+-- `cop == 25` arms) so a loop iteration does not pay for a Lua call into
+-- `compare_op`; keep those arms in sync with these helpers. Anything else
+-- (strings, metamethods) still goes through compare_op unchanged.
 local function cmp_lt(a, b)
     if type(a) == "number" and type(b) == "number" then
         return a < b
@@ -1780,7 +1790,14 @@ run_closure = function(fn, trace, ...)
                                     local t = S[base + C[pc + 1] - 1]
                                     local k = S[base + C[pc + 2] - 1]
                                     t[k] = { [K[C[pc + 25]]] = S[base + C[pc + 3] - 1] }
-                                    pc = pc + 40
+                                    local adv = C[pc + 4]
+                                    if adv == 44 then
+                                        local cs = base + C[pc + 37] - 1
+                                        for i = 0, C[pc + 38] - 1 do
+                                            S[cs + i] = nil
+                                        end
+                                    end
+                                    pc = pc + adv
                                 elseif op == 141 then
                                     local v = S[base + C[pc + 2] - 1]
                                     local t = {
@@ -1926,7 +1943,14 @@ run_closure = function(fn, trace, ...)
                                         local t = S[base + C[b + 1] - 1]
                                         local k = S[base + C[b + 2] - 1]
                                         t[k] = { [K[C[b + 25]]] = S[base + C[b + 3] - 1] }
-                                        local nxt = b + 40
+                                        local adv = C[b + 4]
+                                        if adv == 44 then
+                                            local cs = base + C[b + 37] - 1
+                                            for i = 0, C[b + 38] - 1 do
+                                                S[cs + i] = nil
+                                            end
+                                        end
+                                        local nxt = b + adv
                                         if nxt ~= pc then pc = nxt end
                                     else
                                         pc = pc + 4
@@ -1942,10 +1966,10 @@ run_closure = function(fn, trace, ...)
                                     local a = S[base + C[pc + 1] - 1]
                                     local b = S[base + C[pc + 2] - 1]
                                     local v
-                                    if cop == 25 then v = cmp_lt(a, b)
-                                    elseif cop == 26 then v = cmp_le(a, b)
-                                    elseif cop == 27 then v = cmp_gt(a, b)
-                                    elseif cop == 28 then v = cmp_ge(a, b)
+                                    if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
+                                    elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
+                                    elseif cop == 27 then if type(a) == "number" and type(b) == "number" then v = a > b else v = compare_op(27, a, b) end
+                                    elseif cop == 28 then if type(a) == "number" and type(b) == "number" then v = a >= b else v = compare_op(28, a, b) end
                                     elseif cop == 23 then v = a == b
                                     else v = a ~= b end
                                     if v then
@@ -1960,10 +1984,10 @@ run_closure = function(fn, trace, ...)
                                     local a = S[base + C[pc + 1] - 1]
                                     local b = K[C[pc + 2]]
                                     local v
-                                    if cop == 25 then v = cmp_lt(a, b)
-                                    elseif cop == 26 then v = cmp_le(a, b)
-                                    elseif cop == 27 then v = cmp_gt(a, b)
-                                    elseif cop == 28 then v = cmp_ge(a, b)
+                                    if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
+                                    elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
+                                    elseif cop == 27 then if type(a) == "number" and type(b) == "number" then v = a > b else v = compare_op(27, a, b) end
+                                    elseif cop == 28 then if type(a) == "number" and type(b) == "number" then v = a >= b else v = compare_op(28, a, b) end
                                     elseif cop == 23 then v = a == b
                                     else v = a ~= b end
                                     if v then
@@ -1978,10 +2002,10 @@ run_closure = function(fn, trace, ...)
                                     local a = S[base + C[pc + 1] - 1]
                                     local b = S[base + C[pc + 2] - 1]
                                     local v
-                                    if cop == 25 then v = cmp_lt(a, b)
-                                    elseif cop == 26 then v = cmp_le(a, b)
-                                    elseif cop == 27 then v = cmp_gt(a, b)
-                                    elseif cop == 28 then v = cmp_ge(a, b)
+                                    if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
+                                    elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
+                                    elseif cop == 27 then if type(a) == "number" and type(b) == "number" then v = a > b else v = compare_op(27, a, b) end
+                                    elseif cop == 28 then if type(a) == "number" and type(b) == "number" then v = a >= b else v = compare_op(28, a, b) end
                                     elseif cop == 23 then v = a == b
                                     else v = a ~= b end
                                     if v then
@@ -2001,10 +2025,10 @@ run_closure = function(fn, trace, ...)
                                         local a = S[base + C[pc + 1] - 1]
                                         local b = K[C[pc + 2]]
                                         local v
-                                        if cop == 25 then v = cmp_lt(a, b)
-                                        elseif cop == 26 then v = cmp_le(a, b)
-                                        elseif cop == 27 then v = cmp_gt(a, b)
-                                        elseif cop == 28 then v = cmp_ge(a, b)
+                                        if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
+                                        elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
+                                        elseif cop == 27 then if type(a) == "number" and type(b) == "number" then v = a > b else v = compare_op(27, a, b) end
+                                        elseif cop == 28 then if type(a) == "number" and type(b) == "number" then v = a >= b else v = compare_op(28, a, b) end
                                         elseif cop == 23 then v = a == b
                                         else v = a ~= b end
                                         if v then
@@ -2021,10 +2045,10 @@ run_closure = function(fn, trace, ...)
                                         local a = S[base + C[pc + 1] - 1]
                                         local b = S[base + C[pc + 2] - 1]
                                         local v
-                                        if cop == 25 then v = cmp_lt(a, b)
-                                        elseif cop == 26 then v = cmp_le(a, b)
-                                        elseif cop == 27 then v = cmp_gt(a, b)
-                                        elseif cop == 28 then v = cmp_ge(a, b)
+                                        if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
+                                        elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
+                                        elseif cop == 27 then if type(a) == "number" and type(b) == "number" then v = a > b else v = compare_op(27, a, b) end
+                                        elseif cop == 28 then if type(a) == "number" and type(b) == "number" then v = a >= b else v = compare_op(28, a, b) end
                                         elseif cop == 23 then v = a == b
                                         else v = a ~= b end
                                         if inv then v = not v end
@@ -2044,10 +2068,10 @@ run_closure = function(fn, trace, ...)
                                         local a = S[base + C[pc + 1] - 1]
                                         local b = K[C[pc + 2]]
                                         local v
-                                        if cop == 25 then v = cmp_lt(a, b)
-                                        elseif cop == 26 then v = cmp_le(a, b)
-                                        elseif cop == 27 then v = cmp_gt(a, b)
-                                        elseif cop == 28 then v = cmp_ge(a, b)
+                                        if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
+                                        elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
+                                        elseif cop == 27 then if type(a) == "number" and type(b) == "number" then v = a > b else v = compare_op(27, a, b) end
+                                        elseif cop == 28 then if type(a) == "number" and type(b) == "number" then v = a >= b else v = compare_op(28, a, b) end
                                         elseif cop == 23 then v = a == b
                                         else v = a ~= b end
                                         if inv then v = not v end
@@ -2063,10 +2087,10 @@ run_closure = function(fn, trace, ...)
                                         top = top - 1
                                         local b = K[C[pc + 1]]
                                         local v
-                                        if cop == 25 then v = cmp_lt(a, b)
-                                        elseif cop == 26 then v = cmp_le(a, b)
-                                        elseif cop == 27 then v = cmp_gt(a, b)
-                                        elseif cop == 28 then v = cmp_ge(a, b)
+                                        if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
+                                        elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
+                                        elseif cop == 27 then if type(a) == "number" and type(b) == "number" then v = a > b else v = compare_op(27, a, b) end
+                                        elseif cop == 28 then if type(a) == "number" and type(b) == "number" then v = a >= b else v = compare_op(28, a, b) end
                                         elseif cop == 23 then v = a == b
                                         else v = a ~= b end
                                         if not v then
@@ -3775,6 +3799,73 @@ run_closure = function(fn, trace, ...)
                                                 vy[jj] = vy[jj] - dy * inv
                                                 vz[jj] = vz[jj] - dz * inv
                                                 pc = pc + C[pc + 10]
+                                            elseif op == 239 then
+                                                -- `A and B`: evaluate the
+                                                -- first comparison, then the
+                                                -- second only if it holds, and
+                                                -- jump once. A false result
+                                                -- goes to the short-circuit
+                                                -- target in one dispatch.
+                                                local cop = C[pc + 3]
+                                                local a = S[base + C[pc + 1] - 1]
+                                                local b
+                                                if C[pc + 4] == 1 then
+                                                    b = S[base + C[pc + 2] - 1]
+                                                else
+                                                    b = K[C[pc + 2]]
+                                                end
+                                                local v
+                                                if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
+                                                elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
+                                                elseif cop == 27 then if type(a) == "number" and type(b) == "number" then v = a > b else v = compare_op(27, a, b) end
+                                                elseif cop == 28 then if type(a) == "number" and type(b) == "number" then v = a >= b else v = compare_op(28, a, b) end
+                                                elseif cop == 23 then v = a == b
+                                                else v = a ~= b end
+                                                if not v then
+                                                    pc = C[pc + 10]
+                                                else
+                                                    cop = C[pc + 7]
+                                                    a = S[base + C[pc + 5] - 1]
+                                                    if C[pc + 8] == 1 then
+                                                        b = S[base + C[pc + 6] - 1]
+                                                    else
+                                                        b = K[C[pc + 6]]
+                                                    end
+                                                    if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
+                                                    elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
+                                                    elseif cop == 27 then if type(a) == "number" and type(b) == "number" then v = a > b else v = compare_op(27, a, b) end
+                                                    elseif cop == 28 then if type(a) == "number" and type(b) == "number" then v = a >= b else v = compare_op(28, a, b) end
+                                                    elseif cop == 23 then v = a == b
+                                                    else v = a ~= b end
+                                                    if v then
+                                                        pc = C[pc + 9]
+                                                    else
+                                                        pc = C[pc + 10]
+                                                    end
+                                                end
+                                            elseif op == 240 then
+                                                -- `t[k] = ...`: stage the
+                                                -- target table and key.
+                                                local t = S[base + C[pc + 1] - 1]
+                                                S[base + C[pc + 3] - 1] =
+                                                    S[base + C[pc + 2] - 1]
+                                                S[base + C[pc + 4] - 1] = t
+                                                pc = pc + 16
+                                            elseif op == 241 then
+                                                -- `t[k] = value`, with an
+                                                -- optional CLEARREG between
+                                                -- the push and the store.
+                                                local v = S[base + C[pc + 1] - 1]
+                                                local adv = C[pc + 4]
+                                                if adv == 12 then
+                                                    local cs = base + C[pc + 5] - 1
+                                                    for i = 0, C[pc + 6] - 1 do
+                                                        S[cs + i] = nil
+                                                    end
+                                                end
+                                                local t = S[base + C[pc + 2] - 1]
+                                                t[S[base + C[pc + 3] - 1]] = v
+                                                pc = pc + adv
                                             else
                                                 error("bad fused bytecode", 0)
                                             end
@@ -6095,13 +6186,21 @@ local function custom_loadstring(source, env, opts)
                 end
 
                 -- t[k] = { field = local }
+                --
+                -- The value must be a register; the constant form is not
+                -- handled here. A CLEARREG can sit between the constructor
+                -- and SETINDEX when the temporary local's scope ends first
+                -- (the usual shape inside a loop body); the fused op then
+                -- clears those registers itself.
                 if pos + 36 <= n and co[pos] == GETLOCAL and
                    co[pos + 4] == FOP.MOVLOCAL and co[pos + 12] == SETLOCAL and
                    co[pos + 16] == NEWTABLE and co[pos + 20] == SETLOCAL and
-                   (co[pos + 24] == GETLOCAL or co[pos + 24] == LOADK) and
+                   co[pos + 24] == GETLOCAL and
                    co[pos + 28] == SETFIELD and co[pos + 29] == co[pos + 21] and
                    co[pos + 32] == GETLOCAL and co[pos + 33] == co[pos + 21] and
-                   co[pos + 36] == SETINDEX and
+                   (co[pos + 36] == SETINDEX or
+                    (co[pos + 36] == FOP.CLEARREG and pos + 44 <= n and
+                     co[pos + 40] == SETINDEX and not targets[pos + 40])) and
                    not targets[pos + 4] and not targets[pos + 12] and
                    not targets[pos + 16] and not targets[pos + 20] and
                    not targets[pos + 24] and not targets[pos + 28] and
@@ -6113,14 +6212,16 @@ local function custom_loadstring(source, env, opts)
                     local treg = co[pos + 21]
                     local v = co[pos + 25]
                     local fkey = co[pos + 30]
-                    if co[pos + 24] == GETLOCAL and
-                       co[pos + 37] == basetemp and co[pos + 38] == keytemp and
+                    local adv = (co[pos + 36] == SETINDEX) and 40 or 44
+                    local si = pos + adv - 4
+                    if co[si + 1] == basetemp and co[si + 2] == keytemp and
                        t ~= keytemp and t ~= basetemp and
                        k ~= keytemp and k ~= basetemp and
                        v ~= keytemp and v ~= basetemp and v ~= treg then
                         co[pos + 25] = fkey
-                        put(pos, FOP.NEWTABLE_SETINDEX_R, t, k, v, 10)
-                        return pos + 40
+                        put(pos, FOP.NEWTABLE_SETINDEX_R, t, k, v, adv / 4)
+                        co[pos + 4] = adv
+                        return pos + adv
                     end
                 end
 
@@ -6144,6 +6245,39 @@ local function custom_loadstring(source, env, opts)
                             put(pos, op, k, v, 0, 5)
                             return pos + 20
                         end
+                    end
+                end
+
+                -- t[k] = { field = local } when the constructor was already
+                -- folded into NEWTABLE_FIELD_R (the usual order: the
+                -- constructor pass runs before this one). The result is
+                -- pushed, so C == 0 and the op spans five slots.
+                if pos + 32 <= n and co[pos] == GETLOCAL and
+                   co[pos + 4] == FOP.MOVLOCAL and co[pos + 12] == SETLOCAL and
+                   co[pos + 16] == FOP.NEWTABLE_FIELD_R and co[pos + 19] == 0 and
+                   (co[pos + 36] == SETINDEX or
+                    (co[pos + 36] == FOP.CLEARREG and pos + 44 <= n and
+                     co[pos + 40] == SETINDEX and not targets[pos + 40])) and
+                   not targets[pos + 4] and not targets[pos + 12] and
+                   not targets[pos + 16] and not targets[pos + 20] and
+                   not targets[pos + 24] and not targets[pos + 28] and
+                   not targets[pos + 32] and not targets[pos + 36] then
+                    local t = co[pos + 1]
+                    local keytemp = co[pos + 5]
+                    local k = co[pos + 6]
+                    local basetemp = co[pos + 13]
+                    local fkey = co[pos + 17]
+                    local v = co[pos + 18]
+                    local adv = (co[pos + 36] == SETINDEX) and 40 or 44
+                    local si = pos + adv - 4
+                    if co[si + 1] == basetemp and co[si + 2] == keytemp and
+                       t ~= keytemp and t ~= basetemp and
+                       k ~= keytemp and k ~= basetemp and
+                       v ~= keytemp and v ~= basetemp then
+                        put(pos, FOP.NEWTABLE_SETINDEX_R, t, k, v, adv / 4)
+                        co[pos + 4] = adv
+                        co[pos + 25] = fkey
+                        return pos + adv
                     end
                 end
 
@@ -7203,9 +7337,15 @@ local function custom_loadstring(source, env, opts)
                         elseif bop == FOP.JMPF_MOD_RR_EQ_K and
                                bt + 24 <= n then
                             fused, nxt = FOP.FORLOOP_MOD_RR_EQ_K, bt + 24
-                        elseif bop == FOP.NEWTABLE_SETINDEX_R and
-                               bt + 40 <= n then
-                            fused, nxt = FOP.FORLOOP_NEWTABLE_SETINDEX_R, bt + 40
+                        elseif bop == FOP.NEWTABLE_SETINDEX_R then
+                            local adv = co[bt + 4] or 40
+                            if adv == 44 then
+                                if bt + 44 <= n then
+                                    fused, nxt = FOP.FORLOOP_NEWTABLE_SETINDEX_R, bt + 44
+                                end
+                            elseif bt + 40 <= n then
+                                fused, nxt = FOP.FORLOOP_NEWTABLE_SETINDEX_R, bt + 40
+                            end
                         end
                         if fused then
                             co[pc] = fused
@@ -7410,33 +7550,43 @@ local function custom_loadstring(source, env, opts)
             -- re-tests that same value. When the comparison is the only jump
             -- into the test, jump past it instead and skip the push/pop. The
             -- test stays in place for any fall-through path.
+            local function jump_targets(q)
+                local o = co[q]
+                if o == FOP.JMPF_AND2 then
+                    return co[q + 9], co[q + 10]
+                end
+                local t
+                if o == JMP or o == JMPF or o == TESTF or o == TESTT or o == JMPNIL then
+                    t = co[q + 1]
+                elseif o == FORPREP or o == FORLOOP then
+                    t = co[q + 2]
+                elseif o == FOP.JMPF_CMP_RR or o == FOP.JMPF_CMP_RK then
+                    t = co[q + 3]
+                elseif o == FOP.JMPF_CMP_K or o == FOP.JMPF_LOCAL or
+                       o == FOP.JMPNIL_LOCAL or o == FOP.JMPNNIL_LOCAL then
+                    t = co[q + 2]
+                elseif o == FOP.JMPF_MOD_EQ_K or o == FOP.JMPF_MOD_RR_EQ_K then
+                    t = co[q + 14]
+                elseif o == FOP.INDEX_CMP_JMPF or o == FOP.ADD_JMPF_K then
+                    t = co[q + 5]
+                elseif o >= FOP.JMPT_CMP_RR_LT and o <= FOP.JMPT_CMP_RK_NE then
+                    t = co[q + 3]
+                elseif o == FOP.TFOR_2 then
+                    t = co[q + 53]
+                elseif o == FOP.TFOR_1 then
+                    t = co[q + 45]
+                end
+                return t
+            end
+
             local function jump_into_count(T, self_pc)
                 local c = 0
                 for q = 1, n, 4 do
                     if not dead[q] then
-                        local o = co[q]
-                        local t
-                        if o == JMP or o == JMPF or o == TESTF or o == TESTT or o == JMPNIL then
-                            t = co[q + 1]
-                        elseif o == FORPREP or o == FORLOOP then
-                            t = co[q + 2]
-                        elseif o == FOP.JMPF_CMP_RR or o == FOP.JMPF_CMP_RK then
-                            t = co[q + 3]
-                        elseif o == FOP.JMPF_CMP_K or o == FOP.JMPF_LOCAL or
-                               o == FOP.JMPNIL_LOCAL or o == FOP.JMPNNIL_LOCAL then
-                            t = co[q + 2]
-                        elseif o == FOP.JMPF_MOD_EQ_K or o == FOP.JMPF_MOD_RR_EQ_K then
-                            t = co[q + 14]
-                        elseif o == FOP.INDEX_CMP_JMPF or o == FOP.ADD_JMPF_K then
-                            t = co[q + 5]
-                        elseif o >= FOP.JMPT_CMP_RR_LT and o <= FOP.JMPT_CMP_RK_NE then
-                            t = co[q + 3]
-                        elseif o == FOP.TFOR_2 then
-                            t = co[q + 53]
-                        elseif o == FOP.TFOR_1 then
-                            t = co[q + 45]
+                        local t1, t2 = jump_targets(q)
+                        if (t1 == T or t2 == T) and q ~= self_pc then
+                            c = c + 1
                         end
-                        if t == T and q ~= self_pc then c = c + 1 end
                     end
                 end
                 return c
@@ -7739,6 +7889,123 @@ local function custom_loadstring(source, env, opts)
                    no_targets(pc, 6) then
                     put(pc, FOP.ASSIGN_MUL_ADD_K, co[pc + 21], co[pc + 1], co[pc + 2], 6)
                     co[pc + 4] = co[pc + 13]
+                end
+            end
+
+            -- Indexed-store plumbing left over after the specific fusions.
+            -- Runs late so the larger patterns (`t[k] = {field}`, swap,
+            -- set-true loops) keep first claim on these instructions.
+            --
+            -- `GETLOCAL t; MOVLOCAL kt,k; SETLOCAL bt` stages the target;
+            -- the value expression follows, so the fold is independent of
+            -- the RHS. `GETLOCAL v; [CLEARREG;] SETINDEX bt,kt` stores it.
+            for pc = 1, n, 4 do
+                if not dead[pc] and pc + 12 <= n and
+                   co[pc] == GETLOCAL and co[pc + 4] == FOP.MOVLOCAL and
+                   co[pc + 12] == SETLOCAL and no_targets(pc, 4) then
+                    put(pc, FOP.INDEX_TARGET_PREP,
+                        co[pc + 1], co[pc + 6], co[pc + 5], 4)
+                    co[pc + 4] = co[pc + 13]
+                end
+            end
+            for pc = 1, n, 4 do
+                if not dead[pc] then
+                    if co[pc] == GETLOCAL and pc + 8 <= n and
+                       co[pc + 4] == SETINDEX and no_targets(pc, 2) then
+                        put(pc, FOP.INDEX_STORE,
+                            co[pc + 1], co[pc + 5], co[pc + 6], 2)
+                        co[pc + 4] = 8
+                    elseif co[pc] == GETLOCAL and pc + 12 <= n and
+                           co[pc + 4] == FOP.CLEARREG and
+                           co[pc + 8] == SETINDEX and no_targets(pc, 3) then
+                        put(pc, FOP.INDEX_STORE,
+                            co[pc + 1], co[pc + 9], co[pc + 10], 3)
+                        co[pc + 4] = 12
+                    end
+                end
+            end
+
+            -- `A and B` as one branch. The compiler emits the pair as
+            -- `JMPF(A) -> short` followed by an inverted `JMPF(not B) -> body`;
+            -- when the second falls through to the first's target, the two
+            -- comparisons can run in one dispatch.
+            --
+            -- `targets` is built from the pre-optimization code, so it can
+            -- still name slots that earlier passes turned into dead filler.
+            -- Ask the live code instead: every slot in the span except the
+            -- second comparison itself (which is part of the fused op) must
+            -- be dead, and no live instruction may jump into any of them.
+            -- The live target set is collected once, on the first candidate;
+            -- querying it per slot would make compilation quadratic on
+            -- guard-heavy functions.
+            local live_targets
+            local function collect_live_targets()
+                live_targets = {}
+                for q = 1, n, 4 do
+                    if not dead[q] then
+                        local t1, t2 = jump_targets(q)
+                        if t1 then live_targets[t1] = true end
+                        if t2 then live_targets[t2] = true end
+                    end
+                end
+            end
+
+            local function span_clear(pos, len)
+                if not live_targets then collect_live_targets() end
+                for i = 1, len - 1 do
+                    local p = pos + i * 4
+                    if i ~= 4 and not dead[p] then
+                        return false
+                    end
+                    if live_targets[p] then
+                        return false
+                    end
+                end
+                return true
+            end
+            for pc = 1, n, 4 do
+                if not dead[pc] and pc + 32 <= n and
+                   (co[pc] == FOP.JMPF_CMP_RR or co[pc] == FOP.JMPF_CMP_RK) and
+                   not dead[pc + 16] and
+                   (co[pc + 16] == FOP.JMPF_CMP_RR or
+                    co[pc + 16] == FOP.JMPF_CMP_RK) then
+                    local k1 = co[pc + 4]
+                    local k2 = co[pc + 20]
+                    local t1 = co[pc + 3]
+                    local t2 = co[pc + 19]
+                    local tfalse, ttrue, kind2
+                    if k1 > 0 and k2 > 0 and t1 == t2 then
+                        -- `if A and B then`: both failures leave the guard and
+                        -- a success falls through to the instruction after B.
+                        tfalse = t1
+                        ttrue = pc + 32
+                        kind2 = k2
+                    elseif k1 > 0 and k2 < 0 and t1 == pc + 32 then
+                        -- `(A and B) or C`: a false A skips B and lands on C,
+                        -- which is the first's target. B is stored inverted:
+                        -- its own true branch jumps to the body.
+                        tfalse = pc + 32
+                        ttrue = t2
+                        kind2 = -k2
+                    end
+                    if tfalse and tfalse >= 1 and tfalse <= n and
+                       ttrue and ttrue >= 1 and ttrue <= n and
+                       span_clear(pc, 8) then
+                        local o1 = co[pc]
+                        local o2 = co[pc + 16]
+                        local a1 = co[pc + 1]
+                        local b1 = co[pc + 2]
+                        local a2 = co[pc + 17]
+                        local b2 = co[pc + 18]
+                        put(pc, FOP.JMPF_AND2, a1, b1, k1, 8)
+                        co[pc + 4] = (o1 == FOP.JMPF_CMP_RR) and 1 or 0
+                        co[pc + 5] = a2
+                        co[pc + 6] = b2
+                        co[pc + 7] = kind2
+                        co[pc + 8] = (o2 == FOP.JMPF_CMP_RR) and 1 or 0
+                        co[pc + 9] = ttrue
+                        co[pc + 10] = tfalse
+                    end
                 end
             end
         end

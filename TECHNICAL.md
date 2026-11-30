@@ -52,7 +52,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 
 ---
 
-## 4. Bytecode & Superinstructions (Opcodes 1-238)
+## 4. Bytecode & Superinstructions (Opcodes 1-241)
 
 ### Base Opcodes (`1–51`)
 
@@ -68,7 +68,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 | `36–43` | `NEWTABLE`, `FIELD`, `INDEX`, `SETFIELD`, `SETINDEX`, `SELF`, `SETLIST`, `SETLISTMULTI` | Table creation, reads, writes, methods, and array initializers |
 | `44–50` | `MARK`, `POP`, `FORPREP`, `FORLOOP`, `CLOSURE`, `PEEK`, `NOP` | Multi-return markers, numeric `for`, closures, and stack helpers |
 
-### Fused Superinstructions (`52-238`)
+### Fused Superinstructions (`52-241`)
 
 `optimize_code(co, n)` runs after a function is compiled. **It never shifts instruction addresses:** it overwrites the first instruction of a matched pattern and marks the remaining `len - 1` instruction slots in `dead[]`. The VM advances `pc` by `4 * len` (e.g., `+8`, `+12`, `+16`, `+20`, `+24`, `+32`, `+36`, `+40`, `+48`, `+52`, `+56`, `+60`, `+72`, `+96`, `+144`, or `+288`).
 
@@ -82,9 +82,9 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `58–87` | `ADD_RR`/`RK` .. `POW_RR`/`RK`, `EQ_RR`/`RK` .. `GE_RR`/`RK`, `EQ_K` .. `GE_K` | Binary arithmetic and comparisons directly from local registers and constants |
 | `88–94` | `INDEX_RR`, `INDEX_RK`, `FIELD_R`, `SETINDEX_RR`, `SETINDEX_RK`, `SETFIELD_RV`, `SETFIELD_RK` | Single-dispatch table reads and writes (`t[k] = v`, `t.f = v`) |
 | `102–103` | `JMPF_LOCAL`, `JMPNIL_LOCAL` | Zero-stack local tests |
-| `110–119`, `142`, `145–146` | `FORLOOP_MOV`, `FORLOOP_CELL`, `FORLOOP_ADD_RR`/`RK`/`INDEX`, `FORLOOP_SETINDEX_RR`/`RK`, `FORLOOP_SUB_RR`/`RK`, `JMPF_MOD_EQ_K`, `JMPF_MOD_RR_EQ_K`, `FORLOOP_MOD_RR_EQ_K`, `FORLOOP_NEWTABLE_SETINDEX_R` | Numeric `for` step fused with loop-variable copy and the first loop-body statement/branch, plus `x % d == k` branches |
+| `110–119`, `142`, `145–146` | `FORLOOP_MOV`, `FORLOOP_CELL`, `FORLOOP_ADD_RR`/`RK`/`INDEX`, `FORLOOP_SETINDEX_RR`/`RK`, `FORLOOP_SUB_RR`/`RK`, `JMPF_MOD_EQ_K`, `JMPF_MOD_RR_EQ_K`, `FORLOOP_MOD_RR_EQ_K`, `FORLOOP_NEWTABLE_SETINDEX_R` | Numeric `for` step fused with loop-variable copy and the first loop-body statement/branch, plus `x % d == k` branches. The body advance lives in the body's dead slot, so `t[i] = { field = v }` can carry the trailing `CLEARREG` (44 numbers) or not (40) |
 | `132–133` | `TFOR_2`, `TFOR_1` | Full generic `for` header fused into 1 dispatch; runs `ipairs` and `pairs`/`next` directly in-VM without per-iteration function call overhead |
-| `134–141` | `NEWTABLE_LOCAL`, `SETLIST_R`, `SETLIST_K`, `SETLIST_ADD_RK`, `NEWTABLE_FIELD_R`/`K`, `NEWTABLE_SETINDEX_R`, `NEWTABLE_LIST3_ADD_RK` | Fast table allocation and inline array/hash constructor population |
+| `134–141` | `NEWTABLE_LOCAL`, `SETLIST_R`, `SETLIST_K`, `SETLIST_ADD_RK`, `NEWTABLE_FIELD_R`/`K`, `NEWTABLE_SETINDEX_R`, `NEWTABLE_LIST3_ADD_RK` | Fast table allocation and inline array/hash constructor population. `NEWTABLE_SETINDEX_R` also covers `t[k] = { field = local }`; the constructor may be followed by a `CLEARREG` for its temporary, which the fused op performs itself (body advance 44 instead of 40) |
 | `143–144` | `ADD_ASSIGN_BINOP_RR`, `SETLOCAL_BOOL` | In-place update with an in-VM `__add` frame push; `dest = true/false` |
 | `147-150` | `TESTF_CMP_RR`/`RK`, `TESTT_CMP_RR`/`RK` | Comparison fused with the short-circuit test of `and`/`or`; the comparison kind (23–28) rides in the dead slot. When such a test is the only jump into a following `TESTF`/`TESTT`, the jump is redirected past it, so the boolean is never pushed and popped. |
 | `151–153` | `JMPF_CMP_RR`, `JMPF_CMP_RK`, `JMPF_CMP_K` | Comparison fused with `JMPF` for `if`/`while`/`until` (and short-circuit `and`/`or` clauses; negative kind jumps when true); the kind replaces 18 separate opcodes |
@@ -138,6 +138,8 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `236` | `ACC_INDEX2_INDEX2_FORLOOP` | The canonical matmul inner loop `s = s + a[i][k] * b[k][j]`, where both factors are two-level indexed reads. Fuses sixteen slots into one dispatch |
 | `237` | `NBODY_DIST2` | The nbody distance kernel `dx = x[j] - x[i]; dy = y[j] - y[i]; dz = z[j] - z[i]; d2 = dx*dx + dy*dy + dz*dz` — thirty-six instructions, including six table reads, three subtractions and the square sum, in one dispatch. All nine registers involved must be distinct, so a destination can never shadow a source |
 | `238` | `NBODY_UPDATE6` | The nbody velocity update: `vx[i] += dx*inv`, `vy[i] += dy*inv`, `vz[i] += dz*inv`, then the same three subtractions at `j`. Six fused `SETINDEX_ADD_MUL_RRR` instructions collapse into one seventy-two-slot dispatch |
+| `239` | `JMPF_AND2` | `A and B` as one branch. The first comparison short-circuits straight to the false target; only when it holds does the second run, with its own comparison kind (the compiler stores it inverted for the `or` form). One dispatch instead of two, and the second comparison is skipped when the first fails |
+| `240–241` | `INDEX_TARGET_PREP`, `INDEX_STORE` | Indexed-store plumbing, folded independently of the value expression: `GETLOCAL t; MOVLOCAL kt,k; SETLOCAL bt`, and `GETLOCAL v; [CLEARREG;] SETINDEX bt,kt`. Covers constructors, calls and arithmetic alike; the late pass leaves the larger patterns first claim |
 
 Opcode `197` is `CLEARREG`: it nils a range of registers (`A` = first slot,
 `B` = count). The compiler emits it at scope exits, loop exits and after table

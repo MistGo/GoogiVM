@@ -58,6 +58,12 @@ return function(t)
             { 236, "ACC_INDEX2_INDEX2_FORLOOP", "local a,b,j={{1,2},{3,4}},{{5,6},{7,8}},1 local s=0 for k=1,2 do s=s+a[k][k]*b[k][j] end return s" },
             { 237, "NBODY_DIST2", "local x,y,z={1,3},{2,4},{3,5} local i,j=1,2 local dx=x[j]-x[i] local dy=y[j]-y[i] local dz=z[j]-z[i] local d2=dx*dx+dy*dy+dz*dz return d2" },
             { 238, "NBODY_UPDATE6", "local vx,vy,vz={0,0},{0,0},{0,0} local x,y,z={1,3},{2,4},{3,5} local i,j=1,2 local dx=x[j]-x[i] local dy=y[j]-y[i] local dz=z[j]-z[i] local inv=1 vx[i]=vx[i]+dx*inv vy[i]=vy[i]+dy*inv vz[i]=vz[i]+dz*inv vx[j]=vx[j]-dx*inv vy[j]=vy[j]-dy*inv vz[j]=vz[j]-dz*inv return vx[1]" },
+            { 239, "JMPF_AND2", "local s=0 for i=1,100 do if i>10 and i<50 or i>90 then s=s+1 end end return s" },
+            { 138, "NEWTABLE_FIELD_R", "local j=1 local t={} t[1]={x=j} return t[1].x" },
+            { 140, "NEWTABLE_SETINDEX_R", "local t={} for i=1,3 do t[i]={x=i} end return t[1].x" },
+            { 146, "FORLOOP_NEWTABLE_SETINDEX_R", "local t={} for i=1,3 do t[i]={x=i} end return t[1].x" },
+            { 240, "INDEX_TARGET_PREP", "local t={} for i=1,3 do t[i]={x=i,y=i} end return t" },
+            { 241, "INDEX_STORE", "local t={} for i=1,3 do t[i]={x=i,y=i} end return t" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -1148,5 +1154,183 @@ local n = nil
 local function f() return n + 1 end
 local ok = pcall(f)
 return ok
+]])
+
+    -- `A and B` fused into one branch. The fused opcode must keep the
+    -- short-circuit order: when A is false, B must not be evaluated at all.
+    t:compare([[
+local calls = 0
+local mt = { __lt = function(a, b) calls = calls + 1; return a.v < b.v end }
+local x = setmetatable({ v = 1 }, mt)
+local y = setmetatable({ v = 2 }, mt)
+local n = 0
+for i = 1, 20 do
+    if i > 15 and x < y then n = n + 1 end
+end
+return n, calls
+]])
+
+    -- B must not be evaluated when A is false, even if it would raise.
+    t:compare([[
+local calls = 0
+local mt = { __lt = function() calls = calls + 1; error("B evaluated") end }
+local x = setmetatable({}, mt)
+local y = setmetatable({}, mt)
+local n = 0
+for i = 1, 10 do
+    if i > 20 and x < y then n = n + 1 end
+end
+return n, calls
+]])
+
+    -- Range guard with mixed comparison kinds and `or` fallback.
+    t:compare([[
+local function count(lo, hi, fallback, step)
+    local n = 0
+    for i = 1, 100, step do
+        if i > lo and i <= hi or i == fallback then n = n + 1 end
+    end
+    return n
+end
+return count(10, 20, 55, 1), count(0, 10, 3, 2), count(90, 10, 0, 3)
+]])
+
+    -- `and` with equality and inequality, and a three-way chain.
+    t:compare([[
+local n = 0
+for i = 1, 60 do
+    local a = i % 3
+    local b = i % 5
+    if a == 0 and b == 0 then n = n + 100 end
+    if a ~= 0 and b ~= 0 and i > 40 then n = n + 1 end
+end
+return n
+]])
+
+    -- `and` as a loop condition (while) and in repeat/until.
+    t:compare([[
+local t = { 1, 2, 3, 4, 5 }
+local i = 1
+while i < 10 and t[i] ~= nil do i = i + 1 end
+local j = 0
+repeat j = j + 1 until j >= 10 and t[j] == nil
+return i, j
+]])
+
+    -- String operands and descending numeric steps.
+    t:compare([[
+local last = ""
+local n = 0
+for i = 10, 1, -1 do
+    local s = string.char(96 + i)
+    if s > "c" and s < "g" then n = n + 1 end
+    if last < s and i > 4 then n = n + 10 end
+    last = s
+end
+return n
+]])
+
+    -- Mixed types in a fused guard must still raise, and only when the
+    -- second comparison is actually reached.
+    t:compare([[
+local ok1 = pcall(function()
+    local n = 0
+    for i = 1, 10 do
+        if i > 5 and i < "x" then n = n + 1 end
+    end
+    return n
+end)
+local ok2 = pcall(function()
+    local n = 0
+    for i = 1, 10 do
+        if i > 5 and {} < {} then n = n + 1 end
+    end
+    return n
+end)
+return ok1, ok2
+]])
+
+    -- `t[i] = { field = value }` fused with the loop step. The value can be
+    -- the loop variable or another local; the field name is arbitrary.
+    t:compare([[
+local t = {}
+for i = 1, 50 do t[i] = { x = i * 2 } end
+local s = 0
+for i = 1, 50 do s = s + t[i].x end
+return s, #t
+]])
+
+    t:compare([[
+local t = {}
+local j = 10
+for i = 10, 2, -2 do t[i] = { x = j + i } end
+local a, b, c = t[10].x, t[2].x, t[3]
+for i = 1, 6 do
+    if i % 2 == 0 then t[i] = { x = i } else t[i] = { x = -i } end
+end
+return a, b, c, t[2].x, t[3].x, #t
+]])
+
+    -- The temp registers cleared by the fused body must not keep stale
+    -- values, and __newindex must fire once per store.
+    t:compare([[
+local hits = 0
+local mt = { __newindex = function(_, k, v) hits = hits + 1; rawset(_, k, v) end }
+local t = setmetatable({}, mt)
+for i = 1, 5 do t[i] = { x = i } end
+return hits, t[5].x, #t
+]])
+
+    t:compare([[
+local t = {}
+for i = 1, 5 do t["k" .. i] = { x = i } end
+return t.k1.x + t.k5.x, t.k3 ~= nil
+]])
+
+    -- Statements after the fused body stay in order.
+    t:compare([[
+local t = {}
+for i = 1, 4 do
+    t[i] = { x = i }
+    t[i].y = i * 10
+end
+return t[1].x, t[4].y, t[4].x
+]])
+
+    -- Two- and three-field records: the indexed-store plumbing (target prep
+    -- and the store itself) is fused independently of the value expression.
+    t:compare([[
+local t = {}
+for i = 1, 20 do t[i] = { id = i, name = "r" .. i } end
+local s = 0
+for i = 1, 20 do s = s + t[i].id + #t[i].name end
+return s, t[7].name, #t
+]])
+
+    t:compare([[
+local t = {}
+local owner = "bob"
+for i = 1, 10 do t[i] = { id = i, owner = owner, balance = i * 100 } end
+return t[1].owner, t[10].balance, t[5].id, #t
+]])
+
+    t:compare([[
+local function f(x) return x * 3 end
+local t = {}
+for i = 1, 12 do t[i] = f(i) end
+local s = 0
+for i = 1, 12 do s = s + t[i] end
+return s, #t
+]])
+
+    -- The target table and key come from locals; __newindex must still fire.
+    t:compare([[
+local hits = 0
+local mt = { __newindex = function(_, k, v) hits = hits + 1; rawset(_, k, v) end }
+local t = setmetatable({}, mt)
+local key = 2
+for i = 1, 4 do t[i + 10] = { x = i } end
+t[key] = { x = 9 }
+return hits, t[2].x, t[13].x, #t
 ]])
 end
