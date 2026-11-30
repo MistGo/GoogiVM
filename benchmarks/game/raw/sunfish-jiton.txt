@@ -1,0 +1,5 @@
+# sunfish.lua on GoogiVM and FiOne (official), LuaJIT -jon, best of 3
+GoogiVM 5.295 s
+FiOne   13.049 s
+GoogiVM is 2.46x faster
+digest 49002863/-0
