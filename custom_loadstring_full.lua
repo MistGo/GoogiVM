@@ -918,9 +918,9 @@ sandbox_setfenv = function(target, newenv, frames, fi)
     error("bad argument #1 to 'setfenv' (number or function expected)", 0)
 end
 
--- The `F_*` opcode aliases are resolved to numeric literals by retree2.lua
--- when the dispatch tree is generated. They are intentionally not written to
--- `_G`: the linear source is an input to the generator, not a runtime module.
+-- The dispatch tree below compares raw opcode numbers. Adding an opcode means
+-- extending exactly one leaf of that tree; keep the leaves at no more than five
+-- exact tests so a hot instruction stays a few comparisons away.
 
 run_closure = function(fn, trace, ...)
     local pooled = trace == nil
