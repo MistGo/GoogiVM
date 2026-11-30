@@ -41,6 +41,8 @@ The test harness may use `loadstring`/`load`, `os.clock`, `print`, and `dofile`.
 | `run_all_tests.lua` | Test runner |
 | `tests/helpers.lua` | Shared test harness |
 | `tests/test_*.lua` | Test modules; `test_limits.lua` covers budgets and native-fenv rejection |
+| `benchmarks/corpus/` | General-purpose workload suite (the primary optimisation target) |
+| `benchmarks/unified/` | Numeric breadth suite; `benchmarks/pipeline/` is the Benchmarks Game |
 | `README.md` | User docs |
 | `TECHNICAL.md` | Short implementation guide |
 | `LICENSE` | MIT |
@@ -52,14 +54,18 @@ From the repository root:
 ```bash
 luajit run_all_tests.lua
 lua run_all_tests.lua
+luajit -joff benchmarks/corpus/runner.lua luajit-jit-off
 ```
 
-LuaJIT is the primary target. Lua 5.4 is a compatibility smoke run; some `setfenv`/`getfenv`/`__len` checks are skipped.
+LuaJIT is the runtime target; the PUC 5.1 and 5.4 runs are the semantic reference and are kept. Lua 5.4 is a compatibility smoke run; some `setfenv`/`getfenv`/`__len` checks are skipped.
 
 Expected baseline:
 
-- LuaJIT: 18,818 checks, 0 failed.
-- Lua 5.4: 18,794 checks, 0 failed.
+- LuaJIT: 18,832 checks, 0 failed.
+- PUC 5.1: 18,832 checks, 0 failed.
+- Lua 5.4: 18,808 checks, 0 failed.
+
+Corpus benchmark baseline (LuaJIT 2.1): ~14.2x native with `-joff`, ~8.7x with `-jon` (geometric mean). Optimisations are judged against it, not only against the numeric suites.
 
 If `luajit` is unavailable in the environment, run the Lua suite and report that the primary host was not tested.
 

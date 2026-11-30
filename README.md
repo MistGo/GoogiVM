@@ -189,7 +189,28 @@ Correctness results (the 16 language modules of the official Lua 5.1 suite,
 all green on PUC 5.1) and the measured bottlenecks are in
 [`VALIDATION.md`](VALIDATION.md).
 
+### Corpus suite (general-purpose target)
+
+The numeric suites above reward tight loops. The **corpus suite** in
+[`benchmarks/corpus/`](benchmarks/corpus) is the target for general VM work:
+ten programs built from the parts of the language real code leans on — string
+scanning, metatable objects, closures and dispatch tables, iterators,
+protected calls, `table.sort`, allocation churn and sparse tables — with no
+numeric kernels. Every program is deterministic and its result is compared
+against the native host.
+
+Baseline on LuaJIT 2.1: geometric mean **14.2x** native with the JIT off and
+**8.7x** with it on. A change that only moves the numeric suites but not this
+one is treated as benchmark-specific.
+
 Reproduce:
+
+```bash
+luajit -jon  benchmarks/corpus/runner.lua luajit-jit-on
+luajit -joff benchmarks/corpus/runner.lua luajit-jit-off
+```
+
+Reproduce the numeric suites:
 
 ```bash
 luajit -jon  benchmarks/unified/runner.lua luajit-jit-on
