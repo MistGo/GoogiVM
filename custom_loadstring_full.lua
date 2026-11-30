@@ -7863,7 +7863,17 @@ local function custom_loadstring(source, env, opts)
             return nil
         end
 
-        local function try_inline_call(proto)
+        -- An upvalue that captures a local of the *enclosing* function can be
+        -- inlined as an ordinary access to that local (which is a cell by then).
+        local function inline_upval_local(upvals, idx)
+            local u = upvals and upvals[idx]
+            if not u or u.instack ~= 1 then return nil end
+            local d = u.src
+            if not d or not d.captured then return nil end
+            return d
+        end
+
+        local function try_inline_call(proto, allow_upvals)
             local sp, stk, stv, stp, slt = pos, tk, tv, tp, last_tp
             local function restore()
                 pos, tk, tv, tp, last_tp = sp, stk, stv, stp, slt
@@ -7925,6 +7935,12 @@ local function custom_loadstring(source, env, opts)
                         restore()
                         return false
                     end
+                elseif op == GETUPVAL or op == SETUPVAL then
+                    if not allow_upvals or
+                       not inline_upval_local(proto.updesc, proto.rawcode[p + 1]) then
+                        restore()
+                        return false
+                    end
                 elseif (op >= ADD and op <= POW) or
                        op == UNM or op == NOT or op == LEN then
                 else
@@ -7938,6 +7954,10 @@ local function custom_loadstring(source, env, opts)
             for p = 1, proto.rawncode - 11, 4 do
                 local op = proto.rawcode[p]
                 if op == NOP then
+                elseif op == GETUPVAL then
+                    st[#st + 1] = "V"
+                elseif op == SETUPVAL then
+                    table.remove(st)
                 elseif op == GETLOCAL or op == LOADK or
                        op == LOADBOOL or op == LOADNIL then
                     local tag = "V"
@@ -7992,6 +8012,14 @@ local function custom_loadstring(source, env, opts)
                     end
                 elseif op == LOADK then
                     ins(LOADK, addk(proto.consts[proto.rawcode[p + 1]]), 0, 0, line)
+                elseif op == GETUPVAL then
+                    local pc = emit_local_get(
+                        inline_upval_local(proto.updesc, proto.rawcode[p + 1]))
+                    if line then fc.lines[pc] = line end
+                elseif op == SETUPVAL then
+                    local pc = emit_local_set(
+                        inline_upval_local(proto.updesc, proto.rawcode[p + 1]))
+                    if line then fc.lines[pc] = line end
                 elseif op == LOADBOOL then
                     ins(LOADBOOL, proto.rawcode[p + 1], 0, 0, line)
                 elseif op == LOADNIL then
@@ -8057,7 +8085,7 @@ local function custom_loadstring(source, env, opts)
                 local what = (kind == "upval") and "upvalue" or kind
                 local p = function_proto(kind, ref)
                 local proto = p and p.simple and p or nil
-                if tk == "(" and proto and try_inline_call(proto) then
+                if tk == "(" and proto and try_inline_call(proto, kind == "local") then
                     return compile_suffix(nil, nil)
                 else
                     local save_no_tail = no_tail_call
@@ -8449,7 +8477,14 @@ local function custom_loadstring(source, env, opts)
             -- upvalues, no locals/cells, no branches or calls, and a single
             -- arithmetic `return expr`.
             local simple = false
-            if not child.isvararg and #child.upvals == 0 and rawncode >= 12 then
+            local upok = true
+            for i = 1, #child.upvals do
+                if not inline_upval_local(child.upvals, i) then
+                    upok = false
+                    break
+                end
+            end
+            if not child.isvararg and upok and rawncode >= 12 then
                 local lastret = rawncode - 3
                 local prevret = rawncode - 7
                 if rawcode[lastret] == RET and rawcode[lastret + 1] == 0 and
@@ -8466,6 +8501,12 @@ local function custom_loadstring(source, env, opts)
                             end
                         elseif op == LOADK or op == LOADBOOL or op == LOADNIL then
                             if op == LOADBOOL and rawcode[p + 3] ~= 0 then
+                                simple = false
+                                break
+                            end
+                        elseif op == GETUPVAL or op == SETUPVAL then
+                            if not inline_upval_local(child.upvals,
+                                                      rawcode[p + 1]) then
                                 simple = false
                                 break
                             end

@@ -63,6 +63,23 @@ return function(t)
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
             t:check(emitted(src)[op] == true, name .. " (" .. op .. ") emitted")
         end
+
+        -- Upvalue-closure inlining must actually fire: the caller's own code
+        -- has to contain the inlined cell write rather than a call.
+        local upfn = assert(custom([=[
+local n = 0
+local function bump() n = n + 1; return n end
+return bump() + bump()
+]=], coverage_env, { maxInstructions = math.huge }))
+        local upproto = assert(api.prototype(upfn))
+        local upcode = upproto.code
+        local has_setcell, has_calld = false, false
+        for pc = 1, #upcode, 4 do
+            if upcode[pc] == 7 then has_setcell = true end
+            if upcode[pc] == 33 then has_calld = true end
+        end
+        t:check(has_setcell, "upvalue inlining emits SETCELL in the caller")
+        t:check(not has_calld, "upvalue inlining leaves no CALLD in the caller")
     end
 
     -- Local arithmetic assignment fusion.
@@ -1087,5 +1104,49 @@ while i <= j do
     end
 end
 return table.concat(t, ","), i, j
+]])
+
+    -- Leaf inlining of closures that capture a caller local. The upvalue is
+    -- the caller's cell, so the inlined body must read and write the same cell
+    -- that every other closure sees.
+    t:compare([[
+local n = 0
+local function inc() n = n + 1; return n end
+local function get() return n end
+local a = inc()
+local b = get()
+local c = inc()
+return a, b, c, n
+]])
+
+    t:compare([[
+local n = 1
+local function bump() n = n + 10; return n end
+local a = bump()
+n = 100
+local b = bump()
+return a, b, n
+]])
+
+    t:compare([[
+local total = 0
+local function add(x) total = total + x; return total end
+local s = 0
+for i = 1, 3 do s = add(i) end
+return s, total
+]])
+
+    t:compare([[
+local a, b = 10, 20
+local function swap() a, b = b, a; return a + b end
+local s = swap()
+return s, a, b
+]])
+
+    t:compare([[
+local n = nil
+local function f() return n + 1 end
+local ok = pcall(f)
+return ok
 ]])
 end
