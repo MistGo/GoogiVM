@@ -2,28 +2,28 @@
 
 workload             dispatches    prof ms   clean ms  Mdisp/s
 ----------------------------------------------------------------
-micro-sieve-100k         614022       54.0       37.0     16.6
+micro-sieve-100k         614022       52.0       38.0     16.2
     FORLOOP_SETTRUE        195    47.7%
     FORLOOP_MOV            110    16.3%
     JMPF                    31    16.3%
     INDEX_RR                88    16.3%
     CLEARREG               197     1.6%
     ASSIGN_RK              155     1.6%
-micro-fib-30           10770157     1545.0     1292.0      8.3
+micro-fib-30           10770157     1538.0     1314.0      8.2
     RET                     34    25.0%
     JMPF_CMP_RK            152    25.0%
     CALL_UV_S1             233    25.0%
     GETLOCAL                 4    12.5%
     ADD                     13    12.5%
     op 48                   48     0.0%
-micro-closures-1m       8000021      791.0      559.0     14.3
+micro-closures-1m       8000021      757.0      610.0     13.1
     GETUPVAL                 9    25.0%
     RET                     34    12.5%
     PUSH_CALL_FN            96    12.5%
     CALLD                   33    12.5%
     PUSH_OP_KS             166    12.5%
     FORLOOP_MOV            110    12.5%
-micro-float-5m         15000011     1245.0      933.0     16.1
+micro-float-5m         15000011     1323.0      960.0     15.6
     ASSIGN_MUL_ADD_K        97    33.3%
     JMPF_CMP_RK            152    33.3%
     FORLOOP_MOV            110    33.3%

@@ -280,7 +280,9 @@ local FOP = {
     -- `f(<a op b>)` where `f` is an upvalue: the argument's arithmetic is
     -- folded into the call (the recursive `fib` shape).
     CALL_UV_S1 = 233,
-    -- `select(k, ...)` answered straight from the vararg table. Reuses the
+    -- `return f(a, b, c)` for an upvalue `f`: the whole tail call, including
+    -- the frame switch, in one dispatch.
+    TAIL_CALL_UV3 = 234,    -- `select(k, ...)` answered straight from the vararg table. Reuses the
     -- retired 95 slot so the dispatch tree needs no new top-level branch.
     CALL_SELECT_V = 95,
     -- Push a known callee and record the call register in one dispatch
@@ -3578,6 +3580,83 @@ run_closure = function(fn, trace, ...)
                                                     S[top] = arg
                                                     pc = pc + 20
                                                 end
+                                            elseif op == 234 then
+                                                -- `return f(a, b, c)` for an
+                                                -- upvalue f: evaluate the three
+                                                -- arguments first, since the
+                                                -- relocation overwrites their
+                                                -- registers, then switch the
+                                                -- frame in place.
+                                                local a1, a2, a3
+                                                for i = 1, 3 do
+                                                    local at = pc + 8 + (i - 1) * 3
+                                                    local kind = C[at]
+                                                    local v
+                                                    if kind == 0 then
+                                                        v = S[base + C[at + 1] - 1]
+                                                    elseif kind == 1 then
+                                                        v = K[C[at + 1]]
+                                                    else
+                                                        local d1, d2 = C[at + 1], C[at + 2]
+                                                        local x = (d1 > 0) and S[base + d1 - 1] or K[-d1]
+                                                        local y = (d2 > 0) and S[base + d2 - 1] or K[-d2]
+                                                        if kind == 13 then v = x + y
+                                                        elseif kind == 14 then v = x - y
+                                                        elseif kind == 15 then v = x * y
+                                                        elseif kind == 16 then v = x / y
+                                                        elseif kind == 17 then v = x % y
+                                                        elseif kind == 18 then v = x ^ y
+                                                        else v = x .. y end
+                                                    end
+                                                    if i == 1 then a1 = v
+                                                    elseif i == 2 then a2 = v
+                                                    else a3 = v end
+                                                end
+                                                local f = U[C[pc + 1] + 4].v
+                                                local fci = closure_info[f]
+                                                if limits.maxArgs and limits.maxArgs < 3 then
+                                                    error("too many arguments", 0)
+                                                end
+                                                if fci and not fci[1].isvararg and
+                                                   (not limits.maxCallDepth or fi < limits.maxCallDepth) then
+                                                    local cp = fci[1]
+                                                    local cmax = cp.maxreg
+                                                    S[base] = a1
+                                                    if cmax >= 2 then S[base + 1] = a2 end
+                                                    if cmax >= 3 then S[base + 2] = a3 end
+                                                    for j = 4, cmax do S[base + j - 1] = nil end
+                                                    local cenv = fci[2]
+                                                    if fci[3] and getfenv then cenv = getfenv(f) end
+                                                    cur.p = cp
+                                                    cur.ups = fci
+                                                    cur.base = base
+                                                    cur.pc = 1
+                                                    cur.va = nil
+                                                    cur.env = cenv
+                                                    cur.cl = f
+                                                    cur.line = nil
+                                                    cur.callname = p.callnames and p.callnames[pc]
+                                                    cur.callwhat = p.callnamewhat and p.callnamewhat[pc]
+                                                    p = cp
+                                                    C = cp.code
+                                                    K = cp.consts
+                                                    U = fci
+                                                    e = cenv
+                                                    maxreg = cmax
+                                                    top = base + cmax - 1
+                                                    pc = cp.entry or 1
+                                                else
+                                                    top = top + 1
+                                                    S[top] = f
+                                                    S[base + C[pc + 3] - 1] = top
+                                                    top = top + 1
+                                                    S[top] = a1
+                                                    top = top + 1
+                                                    S[top] = a2
+                                                    top = top + 1
+                                                    S[top] = a3
+                                                    pc = pc + C[pc + 2] - 4
+                                                end
                                             else
                                                 error("bad fused bytecode", 0)
                                             end
@@ -6503,6 +6582,58 @@ local function custom_loadstring(source, env, opts)
                     local kind = (co[pc] == GETLOCAL) and 1
                                  or ((co[pc] == GETUPVAL) and 2 or 3)
                     put(pc, FOP.PUSH_CALL_FN, kind, co[pc + 1], co[pc + 5], 2)
+                end
+            end
+
+            -- `return f(a, b, c)` for an upvalue f: the callee push, the three
+            -- register/arithmetic arguments and the tail call in one dispatch.
+            -- Accepts both the raw `GETUPVAL; MARK` head and the already-fused
+            -- `PUSH_CALL_FN` form, since that pass runs first.
+            for pc = 1, n, 4 do
+                local u, mreg
+                if not dead[pc] and co[pc] == FOP.PUSH_CALL_FN and co[pc + 1] == 2 then
+                    u, mreg = co[pc + 2], co[pc + 3]
+                elseif not dead[pc] and co[pc] == GETUPVAL and
+                       not dead[pc + 4] and co[pc + 4] == MARK and co[pc + 6] == 0 then
+                    u, mreg = co[pc + 1], co[pc + 5]
+                end
+                if u then
+                    local q = pc + 8
+                    local kinds, d1s, d2s = {}, {}, {}
+                    local ok = q <= n
+                    for i = 1, 3 do
+                        local op = ok and q <= n and co[q] or nil
+                        if not op or dead[q] then
+                            ok = false
+                            break
+                        end
+                        if op == GETLOCAL then
+                            kinds[i], d1s[i], d2s[i] = 0, co[q + 1], 0
+                            q = q + 4
+                        elseif op >= FOP.ADD_RR and op <= FOP.POW_RK then
+                            -- The interior slots of an already-fused arithmetic
+                            -- instruction are marked dead; the head is what
+                            -- matters here.
+                            local d2 = co[q + 2]
+                            if op % 2 == 1 then d2 = -d2 end
+                            kinds[i] = 13 + math.floor((op - FOP.ADD_RR) / 2)
+                            d1s[i], d2s[i] = co[q + 1], d2
+                            q = q + 12
+                        else
+                            ok = false
+                            break
+                        end
+                    end
+                    local slots = (q - pc) / 4 + 1
+                    if ok and q <= n and not dead[q] and co[q] == CALLD and
+                       co[q + 1] == mreg and co[q + 3] == 1 and
+                       no_targets(pc, slots) then
+                        put(pc, FOP.TAIL_CALL_UV3, u, q + 4 - pc, mreg, slots)
+                        for i = 1, 3 do
+                            local at = pc + 8 + (i - 1) * 3
+                            co[at], co[at + 1], co[at + 2] = kinds[i], d1s[i], d2s[i]
+                        end
+                    end
                 end
             end
 

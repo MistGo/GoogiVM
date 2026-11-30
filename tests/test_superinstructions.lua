@@ -53,6 +53,7 @@ return function(t)
             { 95, "CALL_SELECT_V", "local function f(...) local a = select(1, ...) return a end return f(1,2)" },
             { 96, "PUSH_CALL_FN", "local function f(a,b,c) if a then return a+b+c end return 0 end local r = f(1,2,3) return r" },
             { 97, "ASSIGN_MUL_ADD_K", "local x=1.0 for i=1,3 do x = x * 1.5 + 0.25 end return x" },
+            { 234, "TAIL_CALL_UV3", "local function loop(i,n,a) if i>n then return a end return loop(i+1,n,a+i) end return loop(1,5,0)" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -836,6 +837,50 @@ function g(a, b) return a - b end
 local s = 0
 for i = 1, 5 do s = s + g(i, 1) end
 return s
+]])
+
+    -- `TAIL_CALL_UV3`: three arguments, and the fallbacks it must keep working
+    -- (vararg callee, a native held in an upvalue, a callee with extra
+    -- parameters, and an error raised inside the tail-called function).
+    t:compare([[
+local function loop(i, n, acc)
+    if i > n then return acc end
+    return loop(i + 1, n, acc + i)
+end
+return loop(1, 20000, 0)
+]])
+
+    t:compare([[
+local function tail(a, b, c) return a * 100 + b * 10 + c end
+local function entry(x, y, z)
+    return tail(x + 1, y * 2, z - 3)
+end
+return entry(1, 5, 9)
+]])
+
+    t:compare([[
+local function va(...) return select("#", ...) end
+local function relay(a, b, c) return va(a, b, c) end
+return relay(1, 2, 3)
+]])
+
+    t:compare([[
+local max = math.max
+local function pick(a, b, c) return max(a, b, c) end
+return pick(3, 9, 4)
+]])
+
+    t:compare([[
+local function wide(a, b, c, d, e) return d, e end
+local function go(x) return wide(x, x + 1, x + 2, x + 3, x + 4) end
+return go(10)
+]])
+
+    t:compare([[
+local function boom(a, b, c) return a + b + c + nil end
+local function entry(x) return boom(x, x, x) end
+local ok, err = pcall(entry, 1)
+return ok, type(err)
 ]])
 
     t:compare([[

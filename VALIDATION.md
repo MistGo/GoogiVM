@@ -77,8 +77,8 @@ for i = 1, 3 do t[i] = i * 10 end
 local g = function() return t end   -- captures t, turning it into a cell
 ```
 
-The regular regression suite is green: **18,811 checks on LuaJIT, 18,787 on
-Lua 5.4**, and the same 18,811 on PUC Lua 5.1.
+The regular regression suite is green: **18,818 checks on LuaJIT, 18,794 on
+Lua 5.4**, and the same 18,818 on PUC Lua 5.1.
 
 ### GC/weak-table issue in detail
 
@@ -148,23 +148,23 @@ The Benchmarks Game cases share one `benchreal.lua` compile (24 ms).
 
 | Workload | Native exec | VM exec | Ratio |
 |---|---:|---:|---:|
-| nbody | 35 | 948 | 27.1x |
-| spectral-norm | 77 | 1094 | 14.2x |
-| mandelbrot | 14 | 384 | 27.4x |
-| binary-trees | 7 | 189 | 27.0x |
-| fannkuch-redux | 1 | 32 | 32.0x |
-| pidigits | 1 | 25 | 25.0x |
-| fasta | 8 | 209 | 26.1x |
-| k-nucleotide | 1 | 23 | 23.0x |
-| reverse-complement | 2 | 24 | 12.0x |
-| regex-redux | 2 | 4 | 2.0x |
-| micro-sieve-100k | 2 | 35 | 17.5x |
-| micro-fib-30 | 31 | 1279 | 41.3x |
-| micro-closures-1m | 9 | 554 | 61.6x |
-| micro-float-5m | 30 | 943 | 31.4x |
+| nbody | 38 | 977 | 25.7x |
+| spectral-norm | 78 | 1103 | 14.1x |
+| mandelbrot | 13 | 393 | 30.2x |
+| binary-trees | 7 | 211 | 30.1x |
+| fannkuch-redux | 1 | 33 | 33.0x |
+| pidigits | 1 | 26 | 26.0x |
+| fasta | 9 | 225 | 25.0x |
+| k-nucleotide | 1 | 24 | 24.0x |
+| reverse-complement | 2 | 25 | 12.5x |
+| regex-redux | 2 | 6 | 3.0x |
+| micro-sieve-100k | 3 | 37 | 12.3x |
+| micro-fib-30 | 31 | 1291 | 41.7x |
+| micro-closures-1m | 9 | 556 | 61.8x |
+| micro-float-5m | 31 | 946 | 30.5x |
 
-Total: native **220 ms**, GoogiVM **5,743 ms** — **26.1x**.
-The VM compile time is 12 ms for `benchreal.lua` and ≤1 ms per microbenchmark.
+Total: native **226 ms**, GoogiVM **5,853 ms** — **25.9x**.
+The VM compile time is 13 ms for `benchreal.lua` and ≤1 ms per microbenchmark.
 
 ### MIPS (guest dispatches per second)
 
@@ -173,10 +173,10 @@ an instrumented VM, divided by the uninstrumented time):
 
 | Microbenchmark | Dispatches | Clean ms | Mdispatches/s |
 |---|---:|---:|---:|
-| sieve 100k | 614,022 | 37 | 16.6 |
-| `fib(30)` | 10,770,157 | 1293 | 8.3 |
-| 1M closure upvalues | 8,000,021 | 541 | 14.8 |
-| 5M float iterations | 15,000,011 | 925 | 16.2 |
+| sieve 100k | 614,022 | 41 | 15.0 |
+| `fib(30)` | 10,770,157 | 1479 | 7.3 |
+| 1M closure upvalues | 8,000,021 | 586 | 13.7 |
+| 5M float iterations | 15,000,011 | 956 | 15.7 |
 
 `fib(30)` moves fewer but heavier dispatches after `CALL_UV_S1`: 18.8M simple
 dispatches became 10.8M that each perform the argument's arithmetic and the
@@ -213,6 +213,7 @@ measured with `benchmarks/pipeline/profile.lua` on LuaJIT `-joff`.
 | `for i = 1, n do s = s + select(i, ...) end` | O(n) argument expansion per call | one `va[i]` read | `CALL_SELECT_V` answers `select` from the vararg table; the varargs workload drops from 891 ms to 569 ms |
 | `x = x * 1.0000001 + 0.5` | 5 | 3 | `ASSIGN_MUL_ADD_K` folds `MUL_RK` + `PUSH_OP_KS` + `SETLOCAL`; the 5M float loop drops from 1238 ms to 941 ms |
 | `f(...)` for a known local/upvalue/global callee | +1 for `MARK` | +0 | `PUSH_CALL_FN` pushes the callee and records the call slot in one dispatch |
+| `return f(i + 1, n, acc + i)` | 6 + the `CALLD` tail branch | 1 | `TAIL_CALL_UV3` evaluates the three arguments and switches the frame in place; the 1M-iteration tail loop drops from 450 ms to 335 ms |
 
 `SWAP_INDEX` and `SWAP_INDEX_STEP` also had their two table reads in the wrong
 order (`t[i]` before `t[j]`), which was observable through `__index`; both now
@@ -220,12 +221,11 @@ read in source order.
 
 ### Remaining
 
-1. **Tail calls (`return f(i + 1, n, acc + i)`).** Dispatch count is now six per
-   iteration after `PUSH_CALL_FN`, but the `CALLD` tail branch still dominates:
-   it copies the parameters, clears the rest of the callee window and rebinds
-   about fifteen frame fields every iteration. Trimming that branch (for
-   example skipping the register wipe when the frame is immediately reused) is
-   the next lever, not another opcode.
+1. **Tail calls (`return f(i + 1, n, acc + i)`).** `TAIL_CALL_UV3` now performs
+   the whole three-argument tail call, including the in-place frame switch, in
+   one dispatch, which cut the 1M-iteration loop from 450 ms to 335 ms. Shapes
+   it does not cover — other argument counts, a vararg or native callee — still
+   pay the `CALLD` tail branch.
 2. **Branchy loop bodies.** A numeric `for` whose body is `if <cmp> then ... end`
    cannot fold the comparison into the back-edge, so `branch_and_or` still costs
    five dispatches per iteration (three comparisons, the step, the store)
