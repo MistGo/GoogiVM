@@ -64,6 +64,8 @@ return function(t)
             { 146, "FORLOOP_NEWTABLE_SETINDEX_R", "local t={} for i=1,3 do t[i]={x=i} end return t[1].x" },
             { 240, "INDEX_TARGET_PREP", "local t={} for i=1,3 do t[i]={x=i,y=i} end return t" },
             { 241, "INDEX_STORE", "local t={} for i=1,3 do t[i]={x=i,y=i} end return t" },
+            { 242, "ASSIGN_INDEX_K", "local s=0 local t={5,6} for i=1,3 do s=s+t[1] end return s" },
+            { 243, "CLEARREG_KEEP", "local s=0 for i=1,3 do local t={i,i+1,i+2} s=s+t[1] end return s" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -1332,5 +1334,56 @@ local key = 2
 for i = 1, 4 do t[i + 10] = { x = i } end
 t[key] = { x = 9 }
 return hits, t[2].x, t[13].x, #t
+]])
+
+    -- List constructor plus constant-index reads in one iteration.
+    t:compare([[
+local s = 0
+for i = 1, 100 do
+    local t = { i, i + 1, i + 2 }
+    s = s + t[1] + t[2] + t[3]
+end
+return s
+]])
+
+    t:compare([[
+local s = ""
+local t = { "a", "b", "c" }
+for i = 1, 10 do
+    s = s .. t[1]
+    t[2] = "z"
+end
+return s, t[2]
+]])
+
+    -- Every arithmetic kind through the constant-key form.
+    t:compare([[
+local t = { 7, 3, 2 }
+local a, b, c, d = 100, 100, 100, 8
+a = a - t[1]
+b = b * t[2]
+c = c / t[3]
+d = d ^ t[3]
+return a, b, c, d
+]])
+
+    -- __add on a guest table: the fused path must still call it.
+    t:compare([[
+local mt = { __add = function(x, y) return x.n + (type(y) == "number" and y or y.n) end }
+local s = setmetatable({ n = 1 }, mt)
+local t = { 5 }
+for i = 1, 3 do s = s + t[1] end
+return s
+]])
+
+    -- A scope clear must not drop the value that is being kept.
+    t:compare([[
+local out = {}
+for i = 1, 5 do
+    local a = { i, i + 1 }
+    local b = { i * 2 }
+    out[i] = a[1] + b[1] + a[2]
+end
+return out[1], out[5], #out
 ]])
 end

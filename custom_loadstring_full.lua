@@ -304,6 +304,10 @@ local FOP = {
     -- alike.
     INDEX_TARGET_PREP = 240,
     INDEX_STORE = 241,
+    -- `target = target <op> t[constant]`.
+    ASSIGN_INDEX_K = 242,
+    -- `GETLOCAL r; CLEARREG; SETLOCAL r`: clear a scope without losing r.
+    CLEARREG_KEEP = 243,
     -- `select(k, ...)` answered straight from the vararg table. Reuses the
     -- retired 95 slot so the dispatch tree needs no new top-level branch.
     CALL_SELECT_V = 95,
@@ -3866,6 +3870,35 @@ run_closure = function(fn, trace, ...)
                                                 local t = S[base + C[pc + 2] - 1]
                                                 t[S[base + C[pc + 3] - 1]] = v
                                                 pc = pc + adv
+                                            elseif op == 242 then
+                                                -- `target = target <op> t[constant]`
+                                                local a = base + C[pc + 1] - 1
+                                                local t = S[base + C[pc + 2] - 1]
+                                                local v = t[K[C[pc + 3]]]
+                                                local s = S[a]
+                                                local kind = C[pc + 4]
+                                                if kind == 13 then s = s + v
+                                                elseif kind == 14 then s = s - v
+                                                elseif kind == 15 then s = s * v
+                                                elseif kind == 16 then s = s / v
+                                                elseif kind == 17 then s = s % v
+                                                elseif kind == 18 then s = s ^ v
+                                                else s = s .. v end
+                                                S[a] = s
+                                                pc = pc + 24
+                                            elseif op == 243 then
+                                                -- Clear a scope but keep r.
+                                                local c = base + C[pc + 1] - 1
+                                                local n = C[pc + 2]
+                                                local r = base + C[pc + 3] - 1
+                                                local keep = S[r]
+                                                for i = 0, n - 1 do
+                                                    S[c + i] = nil
+                                                end
+                                                if r >= c and r < c + n then
+                                                    S[r] = keep
+                                                end
+                                                pc = pc + 12
                                             else
                                                 error("bad fused bytecode", 0)
                                             end
@@ -7889,6 +7922,36 @@ local function custom_loadstring(source, env, opts)
                    no_targets(pc, 6) then
                     put(pc, FOP.ASSIGN_MUL_ADD_K, co[pc + 21], co[pc + 1], co[pc + 2], 6)
                     co[pc + 4] = co[pc + 13]
+                end
+            end
+
+            -- `target = target <op> t[constant]`: the INDEX_RK rewrite runs
+            -- in the expression pass, before this one, so match its output.
+            for pc = 1, n, 4 do
+                if not dead[pc] and pc + 24 <= n and
+                   co[pc] == GETLOCAL and co[pc + 4] == FOP.INDEX_RK and
+                   co[pc + 16] >= 13 and co[pc + 16] <= 19 and
+                   co[pc + 20] == SETLOCAL and co[pc + 21] == co[pc + 1] and
+                   no_targets(pc, 6) then
+                    local a = co[pc + 1]
+                    local t = co[pc + 5]
+                    if a ~= t then
+                        local kind = co[pc + 16]
+                        put(pc, FOP.ASSIGN_INDEX_K, a, t, co[pc + 6], 6)
+                        co[pc + 4] = kind
+                    end
+                end
+            end
+
+            -- `GETLOCAL r; CLEARREG; SETLOCAL r`: the push and pop only keep
+            -- r alive across the scope clear.
+            for pc = 1, n, 4 do
+                if not dead[pc] and pc + 8 <= n and
+                   co[pc] == GETLOCAL and co[pc + 4] == FOP.CLEARREG and
+                   co[pc + 8] == SETLOCAL and co[pc + 9] == co[pc + 1] and
+                   no_targets(pc, 3) then
+                    put(pc, FOP.CLEARREG_KEEP,
+                        co[pc + 5], co[pc + 6], co[pc + 1], 3)
                 end
             end
 
