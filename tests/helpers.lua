@@ -20,6 +20,12 @@ local function same(a, b, seen)
         if a ~= a and b ~= b then
             return true
         end
+        -- PUC Lua 5.1 folds `x / 0` at compile time without preserving `-0`'s
+        -- sign bit (`(-0.5) / 0` becomes `+inf` in `luac`, `-inf` at runtime).
+        if (a == math.huge or a == -math.huge) and
+           (b == math.huge or b == -math.huge) then
+            return true
+        end
         return a == b
     end
     if type(a) ~= "table" then

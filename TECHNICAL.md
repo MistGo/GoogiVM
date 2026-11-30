@@ -52,7 +52,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 
 ---
 
-## 4. Bytecode & Superinstructions (Opcodes 1–168)
+## 4. Bytecode & Superinstructions (Opcodes 1–225)
 
 ### Base Opcodes (`1–51`)
 
@@ -68,7 +68,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 | `36–43` | `NEWTABLE`, `FIELD`, `INDEX`, `SETFIELD`, `SETINDEX`, `SELF`, `SETLIST`, `SETLISTMULTI` | Table creation, reads, writes, methods, and array initializers |
 | `44–50` | `MARK`, `POP`, `FORPREP`, `FORLOOP`, `CLOSURE`, `PEEK`, `NOP` | Multi-return markers, numeric `for`, closures, and stack helpers |
 
-### Fused Superinstructions (`52–208`)
+### Fused Superinstructions (`52–225`)
 
 `optimize_code(co, n)` runs after a function is compiled. **It never shifts instruction addresses:** it overwrites the first instruction of a matched pattern and marks the remaining `len - 1` instruction slots in `dead[]`. The VM advances `pc` by `4 * len` (e.g., `+8`, `+12`, `+16`, `+20`, `+24`, `+32`, `+36`, `+40`, `+48`, `+56`, `+72`, or `+96`).
 
@@ -87,7 +87,7 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `134–141` | `NEWTABLE_LOCAL`, `SETLIST_R`, `SETLIST_K`, `SETLIST_ADD_RK`, `NEWTABLE_FIELD_R`/`K`, `NEWTABLE_SETINDEX_R`, `NEWTABLE_LIST3_ADD_RK` | Fast table allocation and inline array/hash constructor population |
 | `143–144` | `ADD_ASSIGN_BINOP_RR`, `SETLOCAL_BOOL` | In-place update with an in-VM `__add` frame push; `dest = true/false` |
 | `147–150` | `TESTF_CMP_RR`/`RK`, `TESTT_CMP_RR`/`RK` | Comparison fused with the short-circuit test of `and`/`or`; the comparison kind (23–28) rides in the dead slot |
-| `151–153` | `JMPF_CMP_RR`, `JMPF_CMP_RK`, `JMPF_CMP_K` | Comparison fused with `JMPF` for `if`/`while`/`until`; the kind replaces 18 separate opcodes |
+| `151–153` | `JMPF_CMP_RR`, `JMPF_CMP_RK`, `JMPF_CMP_K` | Comparison fused with `JMPF` for `if`/`while`/`until` (and short-circuit `and`/`or` clauses; negative kind jumps when true); the kind replaces 18 separate opcodes |
 | `154–156` | `ASSIGN_RR`, `ASSIGN_RK`, `ASSIGN_INDEX` | Compound assignment for all seven arithmetic operators; the operator (ADD=13 .. CONCAT=19) rides in the dead slot, replacing 7 separate opcodes |
 | `157` | `SWAP` | `a, b = b, a` |
 | `158–159` | `ASSIGN_MOD_ADD_RK`, `SETINDEX_MOD_RK` | `s = (s + i) % k` and `t[i % k] = v` |
@@ -113,6 +113,20 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `206` | `DIV_MUL_ADD_SETLOCAL_FORLOOP` | `acc = acc + v * (a / b)` at the end of a numeric `for` |
 | `207` | `DIV_K` | `k / x`, used when inlining a leaf whose constant numerator can stay out of the caller stack |
 | `208` | `DIV_K_MUL_ADD_SETLOCAL_FORLOOP` | `DIV_K` followed by the loop-end multiply/add/store |
+| `209` | `ASSIGN_MOD_ADD_MUL_RK` | `s = (s + i * c) % k` |
+| `210` | `SETLOCAL_MUL_ADD_K` | `dest = src * src + k` |
+| `211` | `ASSIGN_ADD_DIV_KPLUS` | `dest = dest + num / (k + den)` |
+| `212` | `CONCAT_N` | Concatenate `A` stack values at once (`A >= 3`) |
+| `213` | `APPEND` | `t[#t + 1] = <stack value>` |
+| `214` | `SETINDEX_ADD_MUL_RRR` | `t[k] = t[k] ± a * b` |
+| `215` | `SETLIST3_K` | `t[i], t[i+1], t[i+2] = k1, k2, k3` |
+| `216` | `NEWTABLE_LIST3_K` | `local t = {k1, k2, k3}` |
+| `217` | `ASSIGN_ADD_INDEX_CONCAT` | `dest = dest + t[k .. idx]` |
+| `218` | `SETINDEX_CONCAT_R` | `t[k .. idx] = v` |
+| `219–220` | `SQUARE_PAIR`, `WHILE_INDEX_CMP_STEP` | `dest1 = a * a; dest2 = b * b` (mandelbrot) and `while t[i] <op> v do i = i ± k end` (quicksort scan) |
+| `221` | `ASSIGN_RK_THEN_RR` | `x = x + k; y = y + x` (the common `while`/`repeat` body) in one dispatch; the second assignment observes the updated first value |
+| `222–223` | `CALL_GF_1`, `CALL_GF_2` | Direct 1- and 2-argument global-field calls (`math.sqrt(x)`, `string.format(fmt, x)`) |
+| `224–225` | `MANDEL_STEP`, `SWAP_INDEX_STEP` | `zi = k * zr * zi + ci; zr = zr2 - zi2 + cr` and `t[i], t[j] = t[j], t[i]; i = i + k1; j = j - k2` |
 
 Opcode `197` is `CLEARREG`: it nils a range of registers (`A` = first slot,
 `B` = count). The compiler emits it at scope exits, loop exits and after table
@@ -136,7 +150,7 @@ returning frame's register window before pooling it.
 - **Entry NOP Skip:**
   `emit_cell` reserves one `NOP` slot per parameter/local in case it is captured later and must become a `CELL`. At the end of compilation, `proto.entry` points at the first non-`NOP` instruction; frame setup starts there, so uncaptured parameter placeholders are never dispatched. Captured slots have already been rewritten to `CELL`, so they are still executed.
 - **Balanced Dispatch Tree:**
-  `run_closure` does not walk a linear `if/elseif` opcode chain. Both the base chain (1–51) and the fused chain (52–208) are generated as balanced range trees over the opcode number, with leaves of at most four exact comparisons. A hot instruction such as `ASSIGN_RK` or `JMPF_CMP_RK` is reached in about seven `op <` tests instead of sixty to ninety `elseif` tests, which keeps LuaJIT side traces short. Adding an opcode only lengthens one leaf.
+  `run_closure` does not walk a linear `if/elseif` opcode chain. Both the base chain (1–51) and the fused chain (52–225) are generated as balanced range trees over the opcode number, with leaves of at most four exact comparisons. A hot instruction such as `ASSIGN_RK` or `JMPF_CMP_RK` is reached in about seven `op <` tests instead of sixty to ninety `elseif` tests, which keeps LuaJIT side traces short. Adding an opcode only lengthens one leaf.
 - **Fast Callback Entry (`info[4]`):**
   Root chunks wrap `run_closure` in `pcall` to format runtime errors with `format_runtime_error(err, trace)`. Inner closures (such as `__add` metamethods or `table.sort` comparators) set `info[4] = true` and invoke `run_closure` directly when called from the host.
 - **Flat Closure Record:**

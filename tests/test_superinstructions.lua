@@ -418,4 +418,217 @@ local function update()
 end
 return update(), table.concat(log, ',')
 ]], P(-14, "g1,s1-14"))
+
+    -- `x = x + k; y = y + x` fusion: the second assignment must observe the
+    -- updated first value, and both orders must stay intact.
+    t:expect([[
+local i = 0
+local s = 0
+while i < 10 do
+    i = i + 1
+    s = s + i
+end
+return i, s
+]], P(10, 55))
+
+    t:compare([[
+local i = 0
+local s = 0
+repeat
+    i = i + 2
+    s = s + i
+until i >= 5
+return i, s
+]])
+
+    -- Same register on both sides of the second assignment.
+    t:compare([[
+local i = 0
+while i < 5 do
+    i = i + 1
+    i = i + i
+end
+return i
+]])
+
+    -- The second source may be unrelated to the first destination.
+    t:compare([[
+local i = 0
+local s = 0
+local t = 3
+while i < 4 do
+    i = i + 1
+    s = s + t
+end
+return i, s
+]])
+
+    -- Reversed order is not fused, but must still match native Lua.
+    t:compare([[
+local i = 0
+local s = 0
+while i < 10 do
+    s = s + i
+    i = i + 1
+end
+return i, s
+]])
+
+    -- `break` inside the fused body.
+    t:compare([[
+local i = 0
+local s = 0
+while true do
+    i = i + 1
+    s = s + i
+    if s > 10 then break end
+end
+return i, s
+]])
+
+    -- Nested loops and float constants.
+    t:compare([[
+local a, b = 0, 0
+local i = 0
+while i < 3 do
+    i = i + 1
+    a = a + i
+    local j = 0
+    while j < 2 do
+        j = j + 1
+        b = b + j
+    end
+end
+return a, b
+]])
+
+    t:compare([[
+local i = 0
+local s = 0
+while i < 4 do
+    i = i + 1
+    s = s + 0.5
+end
+return i, s
+]])
+
+    -- Hosts differ in whether their own arithmetic error names the operand;
+    -- only require our message to do so when the host does.
+    local probe_v = {}
+    local host_names_operand = (function()
+        local ok, e = pcall(function() return probe_v + 1 end)
+        return type(e) == "string" and
+            e:find("attempt to perform arithmetic on upvalue 'probe_v'", 1, true) ~= nil
+    end)()
+
+    -- A failing second operand still reports the guest name.
+    t:expect([[
+local i = 0
+local s = {}
+local ok, err = pcall(function()
+    while i < 2 do
+        i = i + 1
+        s = s + i
+    end
+end)
+return ok, err:find("upvalue 's'", 1, true) ~= nil
+]], P(false, host_names_operand))
+
+    -- A failing first assignment keeps its name too.
+    t:expect([[
+local i = {}
+local s = 0
+local j = 1
+local ok, err = pcall(function()
+    while true do
+        i = i + 1
+        s = s + j
+    end
+end)
+return ok, err:find("upvalue 'i'", 1, true) ~= nil
+]], P(false, host_names_operand))
+
+    -- Short-circuit `and`/`or` condition folding in `if`/`while`/`until`,
+    -- including NaN and `__lt` metamethod preservation.
+    t:compare([[
+local s = 0
+for i = 1, 100 do
+    if i > 10 and i < 50 or i > 90 then s = s + 1 end
+end
+return s
+]])
+
+    t:compare([[
+local nan = 0 / 0
+local a, b = 0, 0
+if nan < 1 or nan >= 1 then a = 1 end
+if not (nan < 1 and nan < 2) then b = 1 end
+return a, b
+]])
+
+    t:expect([[
+local log = {}
+local mt = {
+    __lt = function(a, b)
+        log[#log + 1] = a.n .. "<" .. b.n
+        return a.n < b.n
+    end,
+}
+local function v(n) return setmetatable({ n = n }, mt) end
+local x, y, z = v(2), v(5), v(1)
+local hit = 0
+if x < y or x < z then hit = hit + 1 end
+if z < x and y < x or x < y then hit = hit + 10 end
+return hit, table.concat(log, ",")
+]], P(11, "2<5,1<2,5<2,2<5"))
+
+    -- `CALL_GF_1` / `CALL_GF_2` (e.g. `math.floor`, `string.format`) and
+    -- `CALL_R_RR1` / `CALL_R_RR2` (local function calls).
+    t:compare([[
+local s = 0
+for i = 1, 20 do
+    s = s + math.floor(i / 3) + #string.format("%d", i) + string.byte("a")
+end
+return s
+]])
+
+    t:compare([[
+local next_fn = next
+local t = { 10, 20, 30, 40 }
+local k, sum = nil, 0
+while true do
+    k = next_fn(t, k)
+    if k == nil then break end
+    sum = sum + t[k]
+end
+return sum
+]])
+
+    -- `SQUARE_PAIR`, `MANDEL_STEP`, `WHILE_INDEX_CMP_STEP`, and `SWAP_INDEX_STEP`.
+    t:compare([[
+local zr, zi, cr, ci = 0.5, 0.25, -0.5, 0.1
+for _ = 1, 5 do
+    local zr2 = zr * zr
+    local zi2 = zi * zi
+    zi = 2.0 * zr * zi + ci
+    zr = zr2 - zi2 + cr
+end
+return math.floor(zr * 1e6), math.floor(zi * 1e6)
+]])
+
+    t:compare([[
+local t = { 9, 4, 7, 2, 8, 1, 6, 3, 5 }
+local pivot = 5
+local i, j = 1, #t
+while i <= j do
+    while t[i] < pivot do i = i + 1 end
+    while t[j] > pivot do j = j - 1 end
+    if i <= j then
+        t[i], t[j] = t[j], t[i]
+        i = i + 1
+        j = j - 1
+    end
+end
+return table.concat(t, ","), i, j
+]])
 end

@@ -52,6 +52,17 @@ end
 -- weak-key-only table would, and the finalizer would never run).
 local closure_info = setmetatable({}, { __mode = "kv" })
 
+-- Special host functions intercepted in CALLD (getfenv, setfenv, error,
+-- pcall, xpcall, select). Checked with a single table lookup so ordinary C
+-- calls (math.*, string.*, next, ...) skip the six-way branch chain.
+local special_native = {}
+if getfenv then special_native[getfenv] = 1 end
+if setfenv then special_native[setfenv] = 2 end
+if error then special_native[error] = 3 end
+if pcall then special_native[pcall] = 4 end
+if xpcall then special_native[xpcall] = 5 end
+if select then special_native[select] = 6 end
+
 -- The host's own global table. Guest `getfenv(0)` must not expose it, but a
 -- coroutine whose environment was replaced by debug.setfenv(co, t) is allowed
 -- to report that thread-local table.
@@ -249,8 +260,16 @@ local FOP = {
     ASSIGN_ADD_INDEX_CONCAT = 217,
     -- `t[k .. idx] = v`.
     SETINDEX_CONCAT_R = 218,
-    -- FORLOOP folds for the 2-slot MOVLOCAL layout.
-    FORLOOP_SETINDEX2 = 219, FORLOOP_ADD_INDEX2 = 220,
+    -- `dest1 = src1 * src1; dest2 = src2 * src2` and `while t[i] <op> v do i = i +/- k end`.
+    SQUARE_PAIR = 219, WHILE_INDEX_CMP_STEP = 220,
+    -- `x = x + k; y = y + x` (the common while/repeat body).
+    ASSIGN_RK_THEN_RR = 221,
+    -- `env.g.field(arg)` and `env.g.field(arg1, arg2)` (1 result).
+    CALL_GF_1 = 222, CALL_GF_2 = 223,
+    -- `zi = k * zr * zi + ci; zr = zr2 - zi2 + cr` (mandelbrot inner update).
+    MANDEL_STEP = 224,
+    -- `t[a], t[b] = t[b], t[a]; a = a + k1; b = b - k2` (fannkuch/quicksort).
+    SWAP_INDEX_STEP = 225,
 
 }
 
@@ -573,6 +592,11 @@ local function format_runtime_error(err, trace, with_trace)
         local an = cp.opnames and cp.opnames[pc0]
         if an then
             local ln, lw, rn, rw = an[1], an[2], an[3], an[4]
+            -- ASSIGN_RK_THEN_RR keeps a second name quad for its second
+            -- assignment, whose operands the host reports as x/y.
+            if an[5] and (arith_local == "x" or arith_local == "y") then
+                ln, lw, rn, rw = an[5], an[6], an[7], an[8]
+            end
             local pick_name, pick_what
             if arith_local == "b" or arith_local == "y" then
                 pick_name, pick_what = rn, rw
@@ -637,6 +661,7 @@ local function protected_call(is_xpcall, target, handler, tr, outer_trace,
         -- shifts them by the handler slot.
         local first = is_xpcall and (fpos + 3) or (fpos + 2)
         local nargs = top - first + 1
+        local a1, a2 = S[first], S[first + 1]
         if is_xpcall then
             local function finish(err)
                 local msg = sandbox_error(err, te, false)
@@ -648,13 +673,13 @@ local function protected_call(is_xpcall, target, handler, tr, outer_trace,
                 end
                 return handler(msg)
             end
-            if nargs < 1 then
-                rs = pack(xpcall(guarded, finish))
-            elseif nargs == 1 then
-                rs = pack(xpcall(guarded, finish, S[first]))
-            else
-                rs = pack(xpcall(guarded, finish, S[first], S[first + 1]))
+            -- PUC Lua 5.1 xpcall(f, err) does not forward extra arguments.
+            local function call_guarded()
+                if nargs < 1 then return guarded()
+                elseif nargs == 1 then return guarded(a1)
+                else return guarded(a1, a2) end
             end
+            rs = pack(xpcall(call_guarded, finish))
         else
             if nargs < 1 then
                 rs = pack(pcall(guarded))
@@ -1315,12 +1340,12 @@ run_closure = function(fn, trace, ...)
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
                                         S[base + C[pc + 2] - 1] = idx
-                                        local body = C[pc + 3]
-                                        trace[1] = body + 12
-                                        local a = base + C[body + 13] - 1
-                                        local b = base + C[body + 14] - 1
-                                        S[a] = S[a] + S[b]
-                                        local nxt = body + 28
+                                        local b = C[pc + 3]
+                                        trace[1] = b
+                                        local a = base + C[b + 1] - 1
+                                        local b2 = base + C[b + 2] - 1
+                                        S[a] = S[a] + S[b2]
+                                        local nxt = b + 16
                                         if nxt ~= pc then pc = nxt end
                                     else
                                         pc = pc + 4
@@ -1334,11 +1359,11 @@ run_closure = function(fn, trace, ...)
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
                                         S[base + C[pc + 2] - 1] = idx
-                                        local body = C[pc + 3]
-                                        trace[1] = body + 12
-                                        local a = base + C[body + 13] - 1
-                                        S[a] = S[a] + K[C[body + 14]]
-                                        local nxt = body + 28
+                                        local b = C[pc + 3]
+                                        trace[1] = b
+                                        local a = base + C[b + 1] - 1
+                                        S[a] = S[a] + K[C[b + 2]]
+                                        local nxt = b + 16
                                         if nxt ~= pc then pc = nxt end
                                     else
                                         pc = pc + 4
@@ -1357,13 +1382,13 @@ run_closure = function(fn, trace, ...)
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
                                             S[base + C[pc + 2] - 1] = idx
-                                            local body = C[pc + 3]
-                                            trace[1] = body + 12
-                                            local a = base + C[body + 13] - 1
-                                            local t = S[base + C[body + 14] - 1]
-                                            local k = S[base + C[body + 15] - 1]
+                                            local b = C[pc + 3]
+                                            trace[1] = b
+                                            local a = base + C[b + 1] - 1
+                                            local t = S[base + C[b + 2] - 1]
+                                            local k = S[base + C[b + 3] - 1]
                                             S[a] = S[a] + t[k]
-                                            local nxt = body + 36
+                                            local nxt = b + 24
                                             if nxt ~= pc then pc = nxt end
                                         else
                                             pc = pc + 4
@@ -1377,12 +1402,12 @@ run_closure = function(fn, trace, ...)
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
                                             S[base + C[pc + 2] - 1] = idx
-                                            local body = C[pc + 3]
-                                            trace[1] = body + 12
-                                            local t = S[base + C[body + 13] - 1]
-                                            local k = S[base + C[body + 14] - 1]
-                                            t[k] = S[base + C[body + 15] - 1]
-                                            local nxt = body + 36
+                                            local b = C[pc + 3]
+                                            trace[1] = b
+                                            local t = S[base + C[b + 1] - 1]
+                                            local k = S[base + C[b + 2] - 1]
+                                            t[k] = S[base + C[b + 3] - 1]
+                                            local nxt = b + 24
                                             if nxt ~= pc then pc = nxt end
                                         else
                                             pc = pc + 4
@@ -1400,12 +1425,12 @@ run_closure = function(fn, trace, ...)
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
                                             S[base + C[pc + 2] - 1] = idx
-                                            local body = C[pc + 3]
-                                            trace[1] = body + 12
-                                            local t = S[base + C[body + 13] - 1]
-                                            local k = S[base + C[body + 14] - 1]
-                                            t[k] = K[C[body + 15]]
-                                            local nxt = body + 36
+                                            local b = C[pc + 3]
+                                            trace[1] = b
+                                            local t = S[base + C[b + 1] - 1]
+                                            local k = S[base + C[b + 2] - 1]
+                                            t[k] = K[C[b + 3]]
+                                            local nxt = b + 24
                                             if nxt ~= pc then pc = nxt end
                                         else
                                             pc = pc + 4
@@ -1419,12 +1444,12 @@ run_closure = function(fn, trace, ...)
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
                                             S[base + C[pc + 2] - 1] = idx
-                                            local body = C[pc + 3]
-                                            trace[1] = body + 12
-                                            local a = base + C[body + 13] - 1
-                                            local b = base + C[body + 14] - 1
-                                            S[a] = S[a] - S[b]
-                                            local nxt = body + 28
+                                            local b = C[pc + 3]
+                                            trace[1] = b
+                                            local a = base + C[b + 1] - 1
+                                            local b2 = base + C[b + 2] - 1
+                                            S[a] = S[a] - S[b2]
+                                            local nxt = b + 16
                                             if nxt ~= pc then pc = nxt end
                                         else
                                             pc = pc + 4
@@ -1438,11 +1463,11 @@ run_closure = function(fn, trace, ...)
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
                                             S[base + C[pc + 2] - 1] = idx
-                                            local body = C[pc + 3]
-                                            trace[1] = body + 12
-                                            local a = base + C[body + 13] - 1
-                                            S[a] = S[a] - K[C[body + 14]]
-                                            local nxt = body + 28
+                                            local b = C[pc + 3]
+                                            trace[1] = b
+                                            local a = base + C[b + 1] - 1
+                                            S[a] = S[a] - K[C[b + 2]]
+                                            local nxt = b + 16
                                             if nxt ~= pc then pc = nxt end
                                         else
                                             pc = pc + 4
@@ -1744,13 +1769,13 @@ run_closure = function(fn, trace, ...)
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
                                         S[base + C[pc + 2] - 1] = idx
-                                        local body = C[pc + 3]
-                                        trace[1] = body + 12
-                                        local v = S[base + C[body + 13] - 1] % S[base + C[body + 14] - 1]
-                                        if v == K[C[body + 15]] then
-                                            pc = body + 36
+                                        local b = C[pc + 3]
+                                        trace[1] = b
+                                        local v = S[base + C[b + 1] - 1] % S[base + C[b + 2] - 1]
+                                        if v == K[C[b + 3]] then
+                                            pc = b + 24
                                         else
-                                            local nxt = C[body + 26]
+                                            local nxt = C[b + 14]
                                             if nxt ~= pc then pc = nxt end
                                         end
                                     else
@@ -1765,12 +1790,12 @@ run_closure = function(fn, trace, ...)
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
                                         S[base + C[pc + 2] - 1] = idx
-                                        local body = C[pc + 3]
-                                        trace[1] = body + 12
-                                        local t = S[base + C[body + 13] - 1]
-                                        local k = S[base + C[body + 14] - 1]
-                                        t[k] = { [K[C[body + 37]]] = S[base + C[body + 15] - 1] }
-                                        local nxt = body + 52
+                                        local b = C[pc + 3]
+                                        trace[1] = b
+                                        local t = S[base + C[b + 1] - 1]
+                                        local k = S[base + C[b + 2] - 1]
+                                        t[k] = { [K[C[b + 25]]] = S[base + C[b + 3] - 1] }
+                                        local nxt = b + 40
                                         if nxt ~= pc then pc = nxt end
                                     else
                                         pc = pc + 4
@@ -1860,6 +1885,8 @@ run_closure = function(fn, trace, ...)
                                         end
                                     elseif op == 151 then
                                         local cop = C[pc + 4]
+                                        local inv = cop < 0
+                                        if inv then cop = -cop end
                                         local a = S[base + C[pc + 1] - 1]
                                         local b = S[base + C[pc + 2] - 1]
                                         local v
@@ -1869,6 +1896,7 @@ run_closure = function(fn, trace, ...)
                                         elseif cop == 28 then v = cmp_ge(a, b)
                                         elseif cop == 23 then v = a == b
                                         else v = a ~= b end
+                                        if inv then v = not v end
                                         if not v then
                                             pc = C[pc + 3]
                                         else
@@ -1880,6 +1908,8 @@ run_closure = function(fn, trace, ...)
                                 else
                                     if op == 152 then
                                         local cop = C[pc + 4]
+                                        local inv = cop < 0
+                                        if inv then cop = -cop end
                                         local a = S[base + C[pc + 1] - 1]
                                         local b = K[C[pc + 2]]
                                         local v
@@ -1889,6 +1919,7 @@ run_closure = function(fn, trace, ...)
                                         elseif cop == 28 then v = cmp_ge(a, b)
                                         elseif cop == 23 then v = a == b
                                         else v = a ~= b end
+                                        if inv then v = not v end
                                         if not v then
                                             pc = C[pc + 3]
                                         else
@@ -2067,23 +2098,23 @@ run_closure = function(fn, trace, ...)
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
                                         S[base + C[pc + 2] - 1] = idx
-                                        local body = C[pc + 3]
-                                        trace[1] = body + 12
-                                        local a = base + C[body + 13] - 1
-                                        local b = base + C[body + 14] - 1
-                                        local kind = C[body + 16]
+                                        local b = C[pc + 3]
+                                        trace[1] = b
+                                        local a = base + C[b + 1] - 1
+                                        local b2 = base + C[b + 2] - 1
+                                        local kind = C[b + 4]
                                         if kind == 15 then
-                                            S[a] = S[a] * S[b]
+                                            S[a] = S[a] * S[b2]
                                         elseif kind == 16 then
-                                            S[a] = S[a] / S[b]
+                                            S[a] = S[a] / S[b2]
                                         elseif kind == 17 then
-                                            S[a] = S[a] % S[b]
+                                            S[a] = S[a] % S[b2]
                                         elseif kind == 18 then
-                                            S[a] = S[a] ^ S[b]
+                                            S[a] = S[a] ^ S[b2]
                                         else
-                                            S[a] = S[a] .. S[b]
+                                            S[a] = S[a] .. S[b2]
                                         end
-                                        local nxt = body + 28
+                                        local nxt = b + 16
                                         if nxt ~= pc then pc = nxt end
                                     else
                                         pc = pc + 4
@@ -2097,22 +2128,22 @@ run_closure = function(fn, trace, ...)
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
                                         S[base + C[pc + 2] - 1] = idx
-                                        local body = C[pc + 3]
-                                        trace[1] = body + 12
-                                        local a = base + C[body + 13] - 1
-                                        local kind = C[body + 16]
+                                        local b = C[pc + 3]
+                                        trace[1] = b
+                                        local a = base + C[b + 1] - 1
+                                        local kind = C[b + 4]
                                         if kind == 15 then
-                                            S[a] = S[a] * K[C[body + 14]]
+                                            S[a] = S[a] * K[C[b + 2]]
                                         elseif kind == 16 then
-                                            S[a] = S[a] / K[C[body + 14]]
+                                            S[a] = S[a] / K[C[b + 2]]
                                         elseif kind == 17 then
-                                            S[a] = S[a] % K[C[body + 14]]
+                                            S[a] = S[a] % K[C[b + 2]]
                                         elseif kind == 18 then
-                                            S[a] = S[a] ^ K[C[body + 14]]
+                                            S[a] = S[a] ^ K[C[b + 2]]
                                         else
-                                            S[a] = S[a] .. K[C[body + 14]]
+                                            S[a] = S[a] .. K[C[b + 2]]
                                         end
-                                        local nxt = body + 28
+                                        local nxt = b + 16
                                         if nxt ~= pc then pc = nxt end
                                     else
                                         pc = pc + 4
@@ -2262,7 +2293,8 @@ run_closure = function(fn, trace, ...)
                                     local b = S[base + C[pc + 3] - 1]
                                     local nres = C[pc + 4]
                                     local fci = closure_info[f]
-                                    if fci and not fci[1].isvararg then
+                                    if fci and not fci[1].isvararg and
+                                       (not limits.maxCallDepth or fi < limits.maxCallDepth) then
                                         local cp = fci[1]
                                         local fpos = top + 1
                                         S[fpos] = a
@@ -2281,6 +2313,8 @@ run_closure = function(fn, trace, ...)
                                         else
                                             frame = {}
                                         end
+                                        local cenv = fci[2]
+                                        if fci[3] and getfenv then cenv = getfenv(f) end
                                         frame.p = cp
                                         frame.ups = fci
                                         frame.base = fpos
@@ -2288,9 +2322,11 @@ run_closure = function(fn, trace, ...)
                                         frame.ret_sp = top
                                         frame.wanted = nres
                                         frame.va = nil
-                                        frame.env = fci[2]
+                                        frame.env = cenv
                                         frame.cl = f
                                         frame.line = nil
+                                        frame.callname = p.callnames and p.callnames[pc]
+                                        frame.callwhat = p.callnamewhat and p.callnamewhat[pc]
                                         cur = frame
                                         fi = fi + 1
                                         frames[fi] = cur
@@ -2300,16 +2336,26 @@ run_closure = function(fn, trace, ...)
                                         C = cp.code
                                         K = cp.consts
                                         U = fci
-                                        e = fci[2]
+                                        e = cenv
                                         base = fpos
                                         maxreg = cmax
                                         va = nil
                                         pc = cp.entry or 1
                                         top = fpos + cmax - 1
-                                    else
+                                    elseif not fci and not special_native[f] and type(f) == "function" then
+                                        last_native_fn = f
                                         local r = f(a, b)
                                         if nres == 1 then top = top + 1; S[top] = r end
                                         pc = pc + 20
+                                    else
+                                        top = top + 1
+                                        S[top] = f
+                                        S[base + C[pc + 5] - 1] = top
+                                        top = top + 1
+                                        S[top] = a
+                                        top = top + 1
+                                        S[top] = b
+                                        pc = pc + 16
                                     end
                                 else
                                     error("bad fused bytecode", 0)
@@ -2322,7 +2368,8 @@ run_closure = function(fn, trace, ...)
                                         local a = S[base + C[pc + 2] - 1]
                                         local nres = C[pc + 4]
                                         local fci = closure_info[f]
-                                        if fci and not fci[1].isvararg then
+                                        if fci and not fci[1].isvararg and
+                                           (not limits.maxCallDepth or fi < limits.maxCallDepth) then
                                             local cp = fci[1]
                                             local fpos = top + 1
                                             S[fpos] = a
@@ -2340,6 +2387,8 @@ run_closure = function(fn, trace, ...)
                                             else
                                                 frame = {}
                                             end
+                                            local cenv = fci[2]
+                                            if fci[3] and getfenv then cenv = getfenv(f) end
                                             frame.p = cp
                                             frame.ups = fci
                                             frame.base = fpos
@@ -2347,9 +2396,11 @@ run_closure = function(fn, trace, ...)
                                             frame.ret_sp = top
                                             frame.wanted = nres
                                             frame.va = nil
-                                            frame.env = fci[2]
+                                            frame.env = cenv
                                             frame.cl = f
                                             frame.line = nil
+                                            frame.callname = p.callnames and p.callnames[pc]
+                                            frame.callwhat = p.callnamewhat and p.callnamewhat[pc]
                                             cur = frame
                                             fi = fi + 1
                                             frames[fi] = cur
@@ -2359,16 +2410,24 @@ run_closure = function(fn, trace, ...)
                                             C = cp.code
                                             K = cp.consts
                                             U = fci
-                                            e = fci[2]
+                                            e = cenv
                                             base = fpos
                                             maxreg = cmax
                                             va = nil
                                             pc = cp.entry or 1
                                             top = fpos + cmax - 1
-                                        else
+                                        elseif not fci and not special_native[f] and type(f) == "function" then
+                                            last_native_fn = f
                                             local r = f(a)
                                             if nres == 1 then top = top + 1; S[top] = r end
                                             pc = pc + 16
+                                        else
+                                            top = top + 1
+                                            S[top] = f
+                                            S[base + C[pc + 5] - 1] = top
+                                            top = top + 1
+                                            S[top] = a
+                                            pc = pc + 12
                                         end
                                     elseif op == 183 then
                                         local f = S[base + C[pc + 1] - 1]
@@ -2376,7 +2435,8 @@ run_closure = function(fn, trace, ...)
                                         local b = S[base + C[pc + 3] - 1]
                                         local nres = C[pc + 4]
                                         local fci = closure_info[f]
-                                        if fci and not fci[1].isvararg then
+                                        if fci and not fci[1].isvararg and
+                                           (not limits.maxCallDepth or fi < limits.maxCallDepth) then
                                             local cp = fci[1]
                                             local fpos = top + 1
                                             S[fpos] = a
@@ -2395,6 +2455,8 @@ run_closure = function(fn, trace, ...)
                                             else
                                                 frame = {}
                                             end
+                                            local cenv = fci[2]
+                                            if fci[3] and getfenv then cenv = getfenv(f) end
                                             frame.p = cp
                                             frame.ups = fci
                                             frame.base = fpos
@@ -2402,9 +2464,11 @@ run_closure = function(fn, trace, ...)
                                             frame.ret_sp = top
                                             frame.wanted = nres
                                             frame.va = nil
-                                            frame.env = fci[2]
+                                            frame.env = cenv
                                             frame.cl = f
                                             frame.line = nil
+                                            frame.callname = p.callnames and p.callnames[pc]
+                                            frame.callwhat = p.callnamewhat and p.callnamewhat[pc]
                                             cur = frame
                                             fi = fi + 1
                                             frames[fi] = cur
@@ -2414,16 +2478,26 @@ run_closure = function(fn, trace, ...)
                                             C = cp.code
                                             K = cp.consts
                                             U = fci
-                                            e = fci[2]
+                                            e = cenv
                                             base = fpos
                                             maxreg = cmax
                                             va = nil
                                             pc = cp.entry or 1
                                             top = fpos + cmax - 1
-                                        else
+                                        elseif not fci and not special_native[f] and type(f) == "function" then
+                                            last_native_fn = f
                                             local r = f(a, b)
                                             if nres == 1 then top = top + 1; S[top] = r end
                                             pc = pc + 20
+                                        else
+                                            top = top + 1
+                                            S[top] = f
+                                            S[base + C[pc + 5] - 1] = top
+                                            top = top + 1
+                                            S[top] = a
+                                            top = top + 1
+                                            S[top] = b
+                                            pc = pc + 16
                                         end
                                     else
                                         error("bad fused bytecode", 0)
@@ -2434,7 +2508,8 @@ run_closure = function(fn, trace, ...)
                                         local a = S[base + C[pc + 2] - 1]
                                         local nres = C[pc + 4]
                                         local fci = closure_info[f]
-                                        if fci and not fci[1].isvararg then
+                                        if fci and not fci[1].isvararg and
+                                           (not limits.maxCallDepth or fi < limits.maxCallDepth) then
                                             local cp = fci[1]
                                             local fpos = top + 1
                                             S[fpos] = a
@@ -2452,6 +2527,8 @@ run_closure = function(fn, trace, ...)
                                             else
                                                 frame = {}
                                             end
+                                            local cenv = fci[2]
+                                            if fci[3] and getfenv then cenv = getfenv(f) end
                                             frame.p = cp
                                             frame.ups = fci
                                             frame.base = fpos
@@ -2459,9 +2536,11 @@ run_closure = function(fn, trace, ...)
                                             frame.ret_sp = top
                                             frame.wanted = nres
                                             frame.va = nil
-                                            frame.env = fci[2]
+                                            frame.env = cenv
                                             frame.cl = f
                                             frame.line = nil
+                                            frame.callname = p.callnames and p.callnames[pc]
+                                            frame.callwhat = p.callnamewhat and p.callnamewhat[pc]
                                             cur = frame
                                             fi = fi + 1
                                             frames[fi] = cur
@@ -2471,16 +2550,24 @@ run_closure = function(fn, trace, ...)
                                             C = cp.code
                                             K = cp.consts
                                             U = fci
-                                            e = fci[2]
+                                            e = cenv
                                             base = fpos
                                             maxreg = cmax
                                             va = nil
                                             pc = cp.entry or 1
                                             top = fpos + cmax - 1
-                                        else
+                                        elseif not fci and not special_native[f] and type(f) == "function" then
+                                            last_native_fn = f
                                             local r = f(a)
                                             if nres == 1 then top = top + 1; S[top] = r end
                                             pc = pc + 16
+                                        else
+                                            top = top + 1
+                                            S[top] = f
+                                            S[base + C[pc + 5] - 1] = top
+                                            top = top + 1
+                                            S[top] = a
+                                            pc = pc + 12
                                         end
                                     elseif op == 185 then
                                         local v = S[base + C[pc + 2] - 1]
@@ -2809,6 +2896,7 @@ run_closure = function(fn, trace, ...)
                                         error("bad fused bytecode", 0)
                                     end
                                 else
+                                    if op < 216 then
                                     if op == 206 then
                                         local denom = S[top]
                                         local num = S[top - 1]
@@ -2926,61 +3014,166 @@ run_closure = function(fn, trace, ...)
                                         t[idx + 1] = K[C[pc + 4]]
                                         t[idx + 2] = K[C[pc + 5]]
                                         pc = pc + 36
-                                    elseif op == 216 then
-                                        S[base + C[pc + 1] - 1] = {
-                                            K[C[pc + 2]], K[C[pc + 3]], K[C[pc + 4]],
-                                        }
-                                        pc = pc + 44
-                                    elseif op == 217 then
-                                        local d = base + C[pc + 1] - 1
-                                        local t = S[base + C[pc + 2] - 1]
-                                        local idx = S[base + C[pc + 3] - 1]
-                                        S[d] = S[d] + t[K[C[pc + 4]] .. idx]
-                                        pc = pc + 32
-                                    elseif op == 218 then
-                                        local t = S[base + C[pc + 1] - 1]
-                                        local v = S[base + C[pc + 2] - 1]
-                                        local idx = S[base + C[pc + 3] - 1]
-                                        t[K[C[pc + 4]] .. idx] = v
-                                        pc = pc + 32
-                                    elseif op == 219 then
-                                        local r = base + C[pc + 1] - 1
-                                        local step = S[r + 2]
-                                        local limit = S[r + 1]
-                                        local idx = S[r] + step
-                                        if (step > 0 and idx <= limit) or
-                                           (step < 0 and idx >= limit) then
-                                            S[r] = idx
-                                            S[base + C[pc + 2] - 1] = idx
-                                            local b = C[pc + 3]
-                                            local t = S[base + C[b + 1] - 1]
-                                            local k = S[base + C[b + 2] - 1]
-                                            t[k] = S[base + C[b + 3] - 1]
-                                            pc = b + 24
-                                        else
-                                            pc = pc + 4
-                                        end
-                                    elseif op == 220 then
-                                        local r = base + C[pc + 1] - 1
-                                        local step = S[r + 2]
-                                        local limit = S[r + 1]
-                                        local idx = S[r] + step
-                                        if (step > 0 and idx <= limit) or
-                                           (step < 0 and idx >= limit) then
-                                            S[r] = idx
-                                            S[base + C[pc + 2] - 1] = idx
-                                            local b = C[pc + 3]
-                                            local a = base + C[b + 1] - 1
-                                            local t = S[base + C[b + 2] - 1]
-                                            local k = S[base + C[b + 3] - 1]
-                                            S[a] = S[a] + t[k]
-                                            pc = b + 24
-                                        else
-                                            pc = pc + 4
-                                        end
                                     else
                                         error("bad fused bytecode", 0)
                                     end
+                                elseif op < 221 then
+                                    if op < 219 then
+                                        if op == 216 then
+                                            S[base + C[pc + 1] - 1] = {
+                                                K[C[pc + 2]], K[C[pc + 3]], K[C[pc + 4]],
+                                            }
+                                            pc = pc + 44
+                                        elseif op == 217 then
+                                            local d = base + C[pc + 1] - 1
+                                            local t = S[base + C[pc + 2] - 1]
+                                            local idx = S[base + C[pc + 3] - 1]
+                                            S[d] = S[d] + t[K[C[pc + 4]] .. idx]
+                                            pc = pc + 32
+                                        elseif op == 218 then
+                                            local t = S[base + C[pc + 1] - 1]
+                                            local v = S[base + C[pc + 2] - 1]
+                                            local idx = S[base + C[pc + 3] - 1]
+                                            t[K[C[pc + 4]] .. idx] = v
+                                            pc = pc + 32
+                                        else
+                                            error("bad fused bytecode", 0)
+                                        end
+                                    else
+                                        if op == 219 then
+                                            local d1 = base + C[pc + 1] - 1
+                                            local d2 = base + C[pc + 2] - 1
+                                            local s1 = base + C[pc + 3] - 1
+                                            local s2 = base + C[pc + 4] - 1
+                                            local v1 = S[s1]
+                                            local v2 = S[s2]
+                                            S[d1] = v1 * v1
+                                            S[d2] = v2 * v2
+                                            pc = pc + 32
+                                        elseif op == 220 then
+                                            local td = C[pc + 1]
+                                            local t
+                                            if td > 0 then t = S[base + td - 1] else t = U[-td + 4].v end
+                                            local kd = C[pc + 2]
+                                            local k = S[base + kd - 1]
+                                            local vd = C[pc + 3]
+                                            local v = (vd > 0) and S[base + vd - 1] or K[-vd]
+                                            local x = t[k]
+                                            local kind = C[pc + 4]
+                                            local res
+                                            if kind == 23 then res = x == v
+                                            elseif kind == 24 then res = x ~= v
+                                            elseif kind == 25 then res = cmp_lt(x, v)
+                                            elseif kind == 26 then res = cmp_le(x, v)
+                                            elseif kind == 27 then res = cmp_gt(x, v)
+                                            else res = cmp_ge(x, v) end
+                                            if res then
+                                                local step = K[C[pc + 6]]
+                                                if C[pc + 7] == 13 then
+                                                    S[base + kd - 1] = k + step
+                                                else
+                                                    S[base + kd - 1] = k - step
+                                                end
+                                            else
+                                                pc = C[pc + 5]
+                                            end
+                                        else
+                                            error("bad fused bytecode", 0)
+                                        end
+                                    end
+                                else
+                                    if op < 224 then
+                                        if op == 221 then
+                                            -- `v`/`b` name the first assignment's
+                                            -- operands, `x`/`y` the second one, so
+                                            -- runtime errors keep the right guest
+                                            -- name (see format_runtime_error).
+                                            local a1 = base + C[pc + 1] - 1
+                                            local v = S[a1]
+                                            local b = K[C[pc + 2]]
+                                            S[a1] = v + b
+                                            local a2 = base + C[pc + 3] - 1
+                                            local x = S[a2]
+                                            local y = S[base + C[pc + 4] - 1]
+                                            S[a2] = x + y
+                                            pc = pc + 32
+                                        elseif op == 222 then
+                                            local g = e[K[C[pc + 1]]]
+                                            local f = g[K[C[pc + 2]]]
+                                            local ad = C[pc + 3]
+                                            local a = (ad > 0) and S[base + ad - 1] or K[-ad]
+                                            if type(f) == "function" and not closure_info[f] and not special_native[f] then
+                                                last_native_fn = f
+                                                local r = f(a)
+                                                top = top + 1
+                                                S[top] = r
+                                                pc = pc + 20
+                                            else
+                                                top = top + 1
+                                                S[top] = f
+                                                S[base + C[pc + 9] - 1] = top
+                                                top = top + 1
+                                                S[top] = a
+                                                pc = pc + 16
+                                            end
+                                        elseif op == 223 then
+                                            local g = e[K[C[pc + 1]]]
+                                            local f = g[K[C[pc + 2]]]
+                                            local ad1 = C[pc + 3]
+                                            local ad2 = C[pc + 4]
+                                            local a1 = (ad1 > 0) and S[base + ad1 - 1] or K[-ad1]
+                                            local a2 = (ad2 > 0) and S[base + ad2 - 1] or K[-ad2]
+                                            if type(f) == "function" and not closure_info[f] and not special_native[f] then
+                                                last_native_fn = f
+                                                local r = f(a1, a2)
+                                                top = top + 1
+                                                S[top] = r
+                                                pc = pc + 24
+                                            else
+                                                top = top + 1
+                                                S[top] = f
+                                                S[base + C[pc + 9] - 1] = top
+                                                top = top + 1
+                                                S[top] = a1
+                                                top = top + 1
+                                                S[top] = a2
+                                                pc = pc + 20
+                                            end
+                                        else
+                                            error("bad fused bytecode", 0)
+                                        end
+                                    else
+                                        if op == 224 then
+                                            local zi = base + C[pc + 1] - 1
+                                            local k = K[C[pc + 2]]
+                                            local b = S[base + C[pc + 3] - 1]
+                                            local c = S[base + C[pc + 4] - 1]
+                                            local d = S[base + C[pc + 5] - 1]
+                                            S[zi] = k * b * c + d
+                                            local zr = base + C[pc + 6] - 1
+                                            local zr2 = S[base + C[pc + 7] - 1]
+                                            local zi2 = S[base + C[pc + 8] - 1]
+                                            local cr = S[base + C[pc + 9] - 1]
+                                            S[zr] = (zr2 - zi2) + cr
+                                            pc = pc + 56
+                                        elseif op == 225 then
+                                            local t = S[base + C[pc + 1] - 1]
+                                            local ir = base + C[pc + 2] - 1
+                                            local jr = base + C[pc + 3] - 1
+                                            local i = S[ir]
+                                            local j = S[jr]
+                                            local a = t[i]
+                                            local b = t[j]
+                                            t[j] = a
+                                            t[i] = b
+                                            S[ir] = i + K[C[pc + 4]]
+                                            S[jr] = j - K[C[pc + 5]]
+                                            pc = pc + 96
+                                        else
+                                            error("bad fused bytecode", 0)
+                                        end
+                                    end
+                                end
                                 end
                             end
                         end
@@ -3376,7 +3569,67 @@ run_closure = function(fn, trace, ...)
                                 pc = cp.entry or 1
                                 top = fpos + cmax - 1
                             else
-                                if getfenv and f == getfenv then
+                                local sp = special_native[f]
+                                if not sp then
+                                    last_native_fn = f
+                                    if nres == 1 then
+                                        local r
+                                        if nargs == 1 then
+                                            r = f(S[fpos + 1])
+                                        elseif nargs == 2 then
+                                            r = f(S[fpos + 1], S[fpos + 2])
+                                        elseif nargs == 3 then
+                                            r = f(S[fpos + 1], S[fpos + 2], S[fpos + 3])
+                                        elseif nargs == 0 then
+                                            r = f()
+                                        else
+                                            r = f(unpack(S, fpos + 1, top))
+                                        end
+                                        top = ret_sp + 1
+                                        S[top] = r
+                                    elseif nres == 0 then
+                                        if nargs == 1 then
+                                            f(S[fpos + 1])
+                                        elseif nargs == 2 then
+                                            f(S[fpos + 1], S[fpos + 2])
+                                        elseif nargs == 3 then
+                                            f(S[fpos + 1], S[fpos + 2], S[fpos + 3])
+                                        elseif nargs == 0 then
+                                            f()
+                                        else
+                                            f(unpack(S, fpos + 1, top))
+                                        end
+                                        top = ret_sp
+                                    else
+                                        local rs
+                                        if nargs == 0 then
+                                            rs = pack(f())
+                                        elseif nargs == 1 then
+                                            rs = pack(f(S[fpos + 1]))
+                                        elseif nargs == 2 then
+                                            rs = pack(f(S[fpos + 1], S[fpos + 2]))
+                                        elseif nargs == 3 then
+                                            rs = pack(f(S[fpos + 1], S[fpos + 2], S[fpos + 3]))
+                                        else
+                                            rs = pack(f(unpack(S, fpos + 1, top)))
+                                        end
+                                        if limits.maxReturns and rs.n > limits.maxReturns then
+                                            error("too many return values", 0)
+                                        end
+                                        top = ret_sp
+                                        if nres < 0 then
+                                            for j = 1, rs.n do
+                                                S[ret_sp + j] = rs[j]
+                                            end
+                                            top = ret_sp + rs.n
+                                        else
+                                            for j = 1, nres do
+                                                S[ret_sp + j] = rs[j]
+                                            end
+                                            top = ret_sp + nres
+                                        end
+                                    end
+                                elseif sp == 1 then
                                     local arg = (nargs == 0) and 1 or S[fpos + 1]
                                     local r = sandbox_getfenv(arg, e, frames, fi)
                                     top = ret_sp
@@ -3388,7 +3641,7 @@ run_closure = function(fn, trace, ...)
                                             S[top] = nil
                                         end
                                     end
-                                elseif setfenv and f == setfenv then
+                                elseif sp == 2 then
                                     if nargs < 2 then
                                         error("bad argument count to 'setfenv'", 0)
                                     end
@@ -3405,7 +3658,7 @@ run_closure = function(fn, trace, ...)
                                             S[top] = nil
                                         end
                                     end
-                                elseif f == error then
+                                elseif sp == 3 then
                                     -- Reimplement `error(msg, level)` against interpreted
                                     -- frames so `level` selects the right sandbox location.
                                     last_native_fn = f
@@ -3429,14 +3682,13 @@ run_closure = function(fn, trace, ...)
                                             ": " .. msg, 0)
                                     end
                                     error(LOCATION_MARK .. msg, 0)
-                                elseif (f == pcall or (xpcall and f == xpcall)) and
-                                       nargs >= 1 then
+                                elseif (sp == 4 or sp == 5) and nargs >= 1 then
                                     -- Guest pcall/xpcall must not leak host paths, whether the
                                     -- target is interpreted or a native function that calls
                                     -- back into interpreted callbacks (sort/gsub comparators).
                                     local target = S[fpos + 1]
                                     local tr = {}
-                                    local rs = protected_call(f == xpcall, target,
+                                    local rs = protected_call(sp == 5, target,
                                         S[fpos + 2], tr, active_trace, S, fpos, top, e, frames, fi)
                                     if rs.new_e then
                                         e = rs.new_e
@@ -3458,7 +3710,7 @@ run_closure = function(fn, trace, ...)
                                         end
                                         top = ret_sp + nres
                                     end
-                                elseif f == select and nargs >= 1 then
+                                elseif sp == 6 and nargs >= 1 then
                                     -- `select` is variadic and stack-shaped: handling it
                                     -- here avoids a host call plus unpack() per use.
                                     local k = S[fpos + 1]
@@ -3511,57 +3763,8 @@ run_closure = function(fn, trace, ...)
                                     end
                                 else
                                     last_native_fn = f
-                                    if nres == 0 then
-                                        if nargs == 0 then
-                                            f()
-                                        elseif nargs == 1 then
-                                            f(S[fpos + 1])
-                                        elseif nargs == 2 then
-                                            f(S[fpos + 1], S[fpos + 2])
-                                        else
-                                            f(unpack(S, fpos + 1, top))
-                                        end
-                                        top = ret_sp
-                                    elseif nres == 1 then
-                                        local r
-                                        if nargs == 0 then
-                                            r = f()
-                                        elseif nargs == 1 then
-                                            r = f(S[fpos + 1])
-                                        elseif nargs == 2 then
-                                            r = f(S[fpos + 1], S[fpos + 2])
-                                        else
-                                            r = f(unpack(S, fpos + 1, top))
-                                        end
-                                        top = ret_sp + 1
-                                        S[top] = r
-                                    else
-                                        local rs
-                                        if nargs == 0 then
-                                            rs = pack(f())
-                                        elseif nargs == 1 then
-                                            rs = pack(f(S[fpos + 1]))
-                                        elseif nargs == 2 then
-                                            rs = pack(f(S[fpos + 1], S[fpos + 2]))
-                                        else
-                                            rs = pack(f(unpack(S, fpos + 1, top)))
-                                        end
-                                        if limits.maxReturns and rs.n > limits.maxReturns then
-                                            error("too many return values", 0)
-                                        end
-                                        top = ret_sp
-                                        if nres < 0 then
-                                            for j = 1, rs.n do
-                                                S[ret_sp + j] = rs[j]
-                                            end
-                                            top = ret_sp + rs.n
-                                        else
-                                            for j = 1, nres do
-                                                S[ret_sp + j] = rs[j]
-                                            end
-                                            top = ret_sp + nres
-                                        end
-                                    end
+                                    f()
+                                    top = ret_sp
                                 end
                                 if tail then
                                     local exprbase = base + maxreg
@@ -5472,6 +5675,55 @@ local function custom_loadstring(source, env, opts)
                     return pos + 8
                 end
 
+                -- global.field(a, b) -> 1 result
+                if pos + 20 <= n and co[pos] == GETGLOBAL and co[pos + 4] == FIELD and
+                   co[pos + 8] == MARK and co[pos + 10] == 0 and
+                   (co[pos + 12] == GETLOCAL or co[pos + 12] == LOADK) and
+                   (co[pos + 16] == GETLOCAL or co[pos + 16] == LOADK) and
+                   co[pos + 20] == CALLD and co[pos + 21] == co[pos + 9] and
+                   co[pos + 22] == 1 and co[pos + 23] == 0 and
+                   (pos + 24 > n or co[pos + 24] ~= PEEK) and
+                   can(pos, 6) then
+                    local g = co[pos + 1]
+                    local fld = co[pos + 5]
+                    local ad1 = (co[pos + 12] == GETLOCAL) and co[pos + 13] or -co[pos + 13]
+                    local ad2 = (co[pos + 16] == GETLOCAL) and co[pos + 17] or -co[pos + 17]
+                    if owner and owner.indexnames then
+                        owner.indexnames[pos] = owner.indexnames[pos + 4]
+                        owner.indexwhat[pos] = owner.indexwhat[pos + 4]
+                    end
+                    if owner and owner.callnames then
+                        owner.callnames[pos] = owner.callnames[pos + 20]
+                        owner.callnamewhat[pos] = owner.callnamewhat[pos + 20]
+                    end
+                    put(pos, FOP.CALL_GF_2, g, fld, ad1, 6)
+                    co[pos + 4] = ad2
+                    return pos + 24
+                end
+
+                -- global.field(a) -> 1 result
+                if pos + 16 <= n and co[pos] == GETGLOBAL and co[pos + 4] == FIELD and
+                   co[pos + 8] == MARK and co[pos + 10] == 0 and
+                   (co[pos + 12] == GETLOCAL or co[pos + 12] == LOADK) and
+                   co[pos + 16] == CALLD and co[pos + 17] == co[pos + 9] and
+                   co[pos + 18] == 1 and co[pos + 19] == 0 and
+                   (pos + 20 > n or co[pos + 20] ~= PEEK) and
+                   can(pos, 5) then
+                    local g = co[pos + 1]
+                    local fld = co[pos + 5]
+                    local ad1 = (co[pos + 12] == GETLOCAL) and co[pos + 13] or -co[pos + 13]
+                    if owner and owner.indexnames then
+                        owner.indexnames[pos] = owner.indexnames[pos + 4]
+                        owner.indexwhat[pos] = owner.indexwhat[pos + 4]
+                    end
+                    if owner and owner.callnames then
+                        owner.callnames[pos] = owner.callnames[pos + 16]
+                        owner.callnamewhat[pos] = owner.callnamewhat[pos + 16]
+                    end
+                    put(pos, FOP.CALL_GF_1, g, fld, ad1, 5)
+                    return pos + 20
+                end
+
                 -- global.field, e.g. math.sqrt or string.sub
                 if co[pos] == GETGLOBAL and co[pos + 4] == FIELD and
                    can(pos, 2) then
@@ -5533,6 +5785,52 @@ local function custom_loadstring(source, env, opts)
                     local a = co[pos + 9]
                     local nres = co[pos + 14]
                     put(pos, FOP.CALL_U_RR1, u, a, 0, 4)
+                    co[pos + 4] = nres
+                    return pos + 16
+                end
+
+                -- GETLOCAL + MARK + GETLOCAL + GETLOCAL + CALLD
+                if pos + 16 <= n and co[pos] == GETLOCAL and
+                   co[pos + 4] == MARK and co[pos + 6] == 0 and
+                   co[pos + 8] == GETLOCAL and
+                   co[pos + 12] == GETLOCAL and
+                   co[pos + 16] == CALLD and
+                   co[pos + 17] == co[pos + 5] and
+                   (co[pos + 18] == 0 or co[pos + 18] == 1) and
+                   co[pos + 19] == 0 and
+                   (pos + 20 > n or co[pos + 20] ~= PEEK) and
+                   can(pos, 5) then
+                    local fn = co[pos + 1]
+                    local a = co[pos + 9]
+                    local b = co[pos + 13]
+                    local nres = co[pos + 18]
+                    if owner and owner.callnames then
+                        owner.callnames[pos] = owner.callnames[pos + 16]
+                        owner.callnamewhat[pos] = owner.callnamewhat[pos + 16]
+                    end
+                    put(pos, FOP.CALL_R_RR2, fn, a, b, 5)
+                    co[pos + 4] = nres
+                    return pos + 20
+                end
+
+                -- GETLOCAL + MARK + GETLOCAL + CALLD
+                if pos + 12 <= n and co[pos] == GETLOCAL and
+                   co[pos + 4] == MARK and co[pos + 6] == 0 and
+                   co[pos + 8] == GETLOCAL and
+                   co[pos + 12] == CALLD and
+                   co[pos + 13] == co[pos + 5] and
+                   (co[pos + 14] == 0 or co[pos + 14] == 1) and
+                   co[pos + 15] == 0 and
+                   (pos + 16 > n or co[pos + 16] ~= PEEK) and
+                   can(pos, 4) then
+                    local fn = co[pos + 1]
+                    local a = co[pos + 9]
+                    local nres = co[pos + 14]
+                    if owner and owner.callnames then
+                        owner.callnames[pos] = owner.callnames[pos + 12]
+                        owner.callnamewhat[pos] = owner.callnamewhat[pos + 12]
+                    end
+                    put(pos, FOP.CALL_R_RR1, fn, a, 0, 4)
                     co[pos + 4] = nres
                     return pos + 16
                 end
@@ -5966,74 +6264,62 @@ local function custom_loadstring(source, env, opts)
             -- Fold the first body operation into FORLOOP as well. This
             -- removes one dispatch per iteration for the hot numeric-loop
             -- patterns `sum = sum + i`, `t[i] = i`, and similar.
+            -- `bt = co[pc + 3]` points directly at the first instruction
+            -- after the loop-variable copy (`MOVLOCAL`, `MOVLOCAL_NOP`, or
+            -- `MOVLOCAL_CELL`).
             for pc = 1, n, 4 do
                 if co[pc] == FOP.FORLOOP_MOV then
                     local ctrl = co[pc + 1]
                     local dest = co[pc + 2]
-                    local body = co[pc + 3] - 12
-                    if body >= 1 and body + 28 <= n and
-                       (co[body] == FOP.MOVLOCAL_NOP or
-                        co[body] == FOP.MOVLOCAL_CELL) and
-                       not dead[body] and not dead[body + 12] and
-                       co[body + 2] == ctrl then
-                        local bop = co[body + 12]
+                    local bt = co[pc + 3]
+                    local mv2 = bt - 8
+                    local mv3 = bt - 12
+                    local valid_mv =
+                        (mv2 >= 1 and co[mv2] == FOP.MOVLOCAL and
+                         not dead[mv2] and co[mv2 + 2] == ctrl) or
+                        (mv3 >= 1 and
+                         (co[mv3] == FOP.MOVLOCAL_NOP or
+                          co[mv3] == FOP.MOVLOCAL_CELL) and
+                         not dead[mv3] and co[mv3 + 2] == ctrl)
+                    if valid_mv and bt >= 1 and bt + 16 <= n and not dead[bt] then
+                        local bop = co[bt]
                         local fused, nxt
-                        if bop == FOP.ASSIGN_RR and co[body + 16] == 13 then
-                            fused, nxt = FOP.FORLOOP_ADD_RR, body + 28
-                        elseif bop == FOP.ASSIGN_RK and co[body + 16] == 13 then
-                            fused, nxt = FOP.FORLOOP_ADD_RK, body + 28
-                        elseif bop == FOP.ASSIGN_INDEX and co[body + 16] == 13 and
-                               body + 36 <= n then
-                            fused, nxt = FOP.FORLOOP_ADD_INDEX, body + 36
+                        if bop == FOP.ASSIGN_RR and co[bt + 4] == 13 then
+                            fused, nxt = FOP.FORLOOP_ADD_RR, bt + 16
+                        elseif bop == FOP.ASSIGN_RK and co[bt + 4] == 13 then
+                            fused, nxt = FOP.FORLOOP_ADD_RK, bt + 16
+                        elseif bop == FOP.ASSIGN_INDEX and co[bt + 4] == 13 and
+                               bt + 24 <= n then
+                            fused, nxt = FOP.FORLOOP_ADD_INDEX, bt + 24
                         elseif bop == FOP.SETINDEX_RR and
-                               body + 36 <= n then
-                            fused, nxt = FOP.FORLOOP_SETINDEX_RR, body + 36
+                               bt + 24 <= n then
+                            fused, nxt = FOP.FORLOOP_SETINDEX_RR, bt + 24
                         elseif bop == FOP.SETINDEX_RK and
-                               body + 36 <= n then
-                            fused, nxt = FOP.FORLOOP_SETINDEX_RK, body + 36
-                        elseif bop == FOP.ASSIGN_RR and co[body + 16] == 14 then
-                            fused, nxt = FOP.FORLOOP_SUB_RR, body + 28
-                        elseif bop == FOP.ASSIGN_RK and co[body + 16] == 14 then
-                            fused, nxt = FOP.FORLOOP_SUB_RK, body + 28
-                        elseif bop == FOP.ASSIGN_RR and co[body + 16] >= 15 and
-                               co[body + 16] <= 19 then
-                            fused, nxt = FOP.FORLOOP_ASSIGN_RR, body + 28
-                        elseif bop == FOP.ASSIGN_RK and co[body + 16] >= 15 and
-                               co[body + 16] <= 19 then
-                            fused, nxt = FOP.FORLOOP_ASSIGN_RK, body + 28
+                               bt + 24 <= n then
+                            fused, nxt = FOP.FORLOOP_SETINDEX_RK, bt + 24
+                        elseif bop == FOP.ASSIGN_RR and co[bt + 4] == 14 then
+                            fused, nxt = FOP.FORLOOP_SUB_RR, bt + 16
+                        elseif bop == FOP.ASSIGN_RK and co[bt + 4] == 14 then
+                            fused, nxt = FOP.FORLOOP_SUB_RK, bt + 16
+                        elseif bop == FOP.ASSIGN_RR and co[bt + 4] >= 15 and
+                               co[bt + 4] <= 19 then
+                            fused, nxt = FOP.FORLOOP_ASSIGN_RR, bt + 16
+                        elseif bop == FOP.ASSIGN_RK and co[bt + 4] >= 15 and
+                               co[bt + 4] <= 19 then
+                            fused, nxt = FOP.FORLOOP_ASSIGN_RK, bt + 16
                         elseif bop == FOP.JMPF_MOD_RR_EQ_K and
-                               body + 36 <= n then
-                            fused, nxt = FOP.FORLOOP_MOD_RR_EQ_K, body + 36
+                               bt + 24 <= n then
+                            fused, nxt = FOP.FORLOOP_MOD_RR_EQ_K, bt + 24
                         elseif bop == FOP.NEWTABLE_SETINDEX_R and
-                               body + 52 <= n then
-                            fused, nxt = FOP.FORLOOP_NEWTABLE_SETINDEX_R, body + 52
+                               bt + 40 <= n then
+                            fused, nxt = FOP.FORLOOP_NEWTABLE_SETINDEX_R, bt + 40
                         end
                         if fused then
                             co[pc] = fused
                             co[pc + 1] = ctrl
                             co[pc + 2] = dest
-                            co[pc + 3] = body
+                            co[pc + 3] = bt
                             targets[nxt] = true
-                        end
-                    end
-                end
-            end
-
-            -- Same first-body-op fold for the 2-slot MOVLOCAL layout.
-            for pc = 1, n, 4 do
-                if co[pc] == FOP.FORLOOP_MOV then
-                    local bt = co[pc + 3]
-                    local mv = bt - 8
-                    if mv >= 1 and co[mv] == FOP.MOVLOCAL and
-                       co[mv + 2] == co[pc + 1] and
-                       not dead[bt] and bt + 24 <= n then
-                        local bop = co[bt]
-                        if bop == FOP.SETINDEX_RR then
-                            co[pc] = FOP.FORLOOP_SETINDEX2
-                            targets[bt + 24] = true
-                        elseif bop == FOP.ASSIGN_INDEX and co[bt + 4] == 13 then
-                            co[pc] = FOP.FORLOOP_ADD_INDEX2
-                            targets[bt + 24] = true
                         end
                     end
                 end
@@ -6109,6 +6395,169 @@ local function custom_loadstring(source, env, opts)
                 else
                     spos = spos + 4
                 end
+            end
+
+            -- Fold `zi = k * zr * zi + ci; zr = zr2 - zi2 + cr` (mandelbrot).
+            for pc = 1, n, 4 do
+                if not dead[pc] and not dead[pc + 32] and
+                   not targets[pc + 32] and pc + 52 <= n and
+                   co[pc] == FOP.ASSIGN_MUL3_ADD and
+                   co[pc + 32] == FOP.ASSIGN_SUB_ADD and
+                   co[pc + 1] ~= co[pc + 34] and
+                   co[pc + 1] ~= co[pc + 35] and
+                   co[pc + 1] ~= co[pc + 36] then
+                    co[pc] = FOP.MANDEL_STEP
+                    co[pc + 6] = co[pc + 33]
+                    co[pc + 7] = co[pc + 34]
+                    co[pc + 8] = co[pc + 35]
+                    co[pc + 9] = co[pc + 36]
+                    for i = 8, 13 do
+                        dead[pc + i * 4] = true
+                    end
+                end
+            end
+
+            -- Fold `t[i], t[j] = t[j], t[i]; i = i + k1; j = j - k2`
+            -- (fannkuch-redux / quicksort partition loop).
+            for pc = 1, n, 4 do
+                if not dead[pc] and pc + 92 <= n and
+                   co[pc] == FOP.SWAP_INDEX and
+                   not dead[pc + 64] and not targets[pc + 64] and
+                   co[pc + 64] == FOP.ASSIGN_RK and co[pc + 68] == 13 and
+                   co[pc + 65] == co[pc + 2] and
+                   not dead[pc + 80] and not targets[pc + 80] and
+                   co[pc + 80] == FOP.ASSIGN_RK and co[pc + 84] == 14 and
+                   co[pc + 81] == co[pc + 3] and
+                   co[pc + 2] ~= co[pc + 3] and
+                   co[pc + 1] ~= co[pc + 2] and co[pc + 1] ~= co[pc + 3] then
+                    co[pc] = FOP.SWAP_INDEX_STEP
+                    co[pc + 4] = co[pc + 66]
+                    co[pc + 5] = co[pc + 82]
+                    for i = 16, 23 do
+                        dead[pc + i * 4] = true
+                    end
+                end
+            end
+
+            -- Fold `dest1 = a * a; dest2 = b * b` (mandelbrot `zr2`, `zi2`)
+            -- into one dispatch.
+            for pc = 1, n, 4 do
+                if not dead[pc] and not dead[pc + 16] and
+                   not targets[pc + 16] and pc + 28 <= n and
+                   co[pc] == FOP.ASSIGN_TO_RR and co[pc + 4] == 15 and
+                   co[pc + 2] == co[pc + 3] and
+                   co[pc + 16] == FOP.ASSIGN_TO_RR and co[pc + 20] == 15 and
+                   co[pc + 18] == co[pc + 19] and
+                   co[pc + 1] ~= co[pc + 18] then
+                    local d1 = co[pc + 1]
+                    local s1 = co[pc + 2]
+                    local d2 = co[pc + 17]
+                    local s2 = co[pc + 18]
+                    put(pc, FOP.SQUARE_PAIR, d1, d2, s1, 8)
+                    co[pc + 4] = s2
+                end
+            end
+
+            -- Fold `while t[i] <op> v do i = i +/- k end` (quicksort scan).
+            for pc = 1, n, 4 do
+                if not dead[pc] and pc + 40 <= n and
+                   co[pc] == FOP.INDEX_CMP_JMPF and co[pc + 2] > 0 and
+                   not dead[pc + 24] and not targets[pc + 24] and
+                   co[pc + 24] == FOP.ASSIGN_RK and
+                   (co[pc + 28] == 13 or co[pc + 28] == 14) and
+                   co[pc + 25] == co[pc + 2] and
+                   co[pc + 25] ~= co[pc + 1] and
+                   co[pc + 25] ~= co[pc + 3] and
+                   not dead[pc + 40] and not targets[pc + 40] and
+                   co[pc + 40] == JMP and co[pc + 41] == pc and
+                   co[pc + 5] == pc + 44 then
+                    co[pc] = FOP.WHILE_INDEX_CMP_STEP
+                    co[pc + 6] = co[pc + 26]
+                    co[pc + 7] = co[pc + 28]
+                    for i = 6, 10 do
+                        dead[pc + i * 4] = true
+                    end
+                end
+            end
+
+            -- Fold `x = x + k; y = y + x` (the common while/repeat body)
+            -- into one dispatch. The second assignment may read the updated
+            -- first destination, so the order is preserved.
+            for pc = 1, n, 4 do
+                -- The two source ops are already fused, so their internal
+                -- slots are marked dead; `can` would reject the range. Each
+                -- was created with no jump targets inside, so only the second
+                -- instruction's start must be checked.
+                if not dead[pc] and not dead[pc + 16] and
+                   not targets[pc + 16] and pc + 28 <= n and
+                   co[pc] == FOP.ASSIGN_RK and co[pc + 4] == 13 and
+                   co[pc + 16] == FOP.ASSIGN_RR and co[pc + 20] == 13 then
+                    local dest1 = co[pc + 1]
+                    local k1 = co[pc + 2]
+                    local dest2 = co[pc + 17]
+                    local src2 = co[pc + 18]
+                    local on1 = owner and owner.opnames and owner.opnames[pc]
+                    local on2 = owner and owner.opnames and owner.opnames[pc + 16]
+                    put(pc, FOP.ASSIGN_RK_THEN_RR, dest1, k1, dest2, 8)
+                    co[pc + 4] = src2
+                    -- Keep both assignments' operand names: slots 1-4 are
+                    -- used when the host reports `v`/`b`, slots 5-8 when it
+                    -- reports the second assignment's `x`/`y`.
+                    if on1 and on2 then
+                        owner.opnames[pc] = {
+                            on1[1], on1[2], on1[3], on1[4],
+                            on2[1], on2[2], on2[3], on2[4],
+                        }
+                    end
+                end
+            end
+
+            -- Short-circuit `and`/`or` in a condition (`if`, `while`, `until`):
+            -- When a `TESTF_CMP_*` or `TESTT_CMP_*` jumps onto the condition's
+            -- trailing `JMPF` (which sits in slot +12 of a fused `JMPF_CMP_*`),
+            -- rewrite it into `JMPF_CMP_*` so it jumps straight to the branch
+            -- destination without pushing/popping a boolean on the VM stack.
+            -- A negated comparison kind (`-cop`) jumps when `v` is true.
+            for _ = 1, 4 do
+                local changed = false
+                for pc = 1, n, 4 do
+                    if not dead[pc] then
+                        local op = co[pc]
+                        if op == FOP.TESTF_CMP_RR or op == FOP.TESTF_CMP_RK then
+                            local t = co[pc + 3]
+                            local exit_pc
+                            if t >= 1 and t <= n then
+                                if co[t] == JMPF then
+                                    exit_pc = co[t + 1]
+                                elseif not dead[t] and
+                                       (co[t] == FOP.JMPF_CMP_RR or co[t] == FOP.JMPF_CMP_RK) and
+                                       co[t + 4] < 0 then
+                                    -- `a and b` inside an `or` chain where `b` was
+                                    -- rewritten into a jump-on-true `JMPF_CMP_*`:
+                                    -- if `a` is false, skip `b` to `t + 16`.
+                                    exit_pc = t + 16
+                                end
+                            end
+                            if exit_pc then
+                                co[pc] = (op == FOP.TESTF_CMP_RR) and FOP.JMPF_CMP_RR or FOP.JMPF_CMP_RK
+                                co[pc + 3] = exit_pc
+                                targets[exit_pc] = true
+                                changed = true
+                            end
+                        elseif op == FOP.TESTT_CMP_RR or op == FOP.TESTT_CMP_RK then
+                            local t = co[pc + 3]
+                            if t >= 1 and t <= n and co[t] == JMPF then
+                                local body_pc = t + 4
+                                co[pc] = (op == FOP.TESTT_CMP_RR) and FOP.JMPF_CMP_RR or FOP.JMPF_CMP_RK
+                                co[pc + 3] = body_pc
+                                co[pc + 4] = -co[pc + 4]
+                                targets[body_pc] = true
+                                changed = true
+                            end
+                        end
+                    end
+                end
+                if not changed then break end
             end
 
             -- Fold back-edge JMP into JMPT_CMP_* (while/repeat loop fusion)
