@@ -130,7 +130,8 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `226–227` | `INDEX_FIELD`, `ASSIGN_INDEX_FIELD` | `t[k].field` read, and `dest = dest + t[k].field`, each in one dispatch |
 | `228–229` | `CALL_GF_3`, `CALL_GF_S1` | Three-argument global-field call, and a global-field call whose single argument is the result of a fused arithmetic instruction (`math.floor(i / 3)`) |
 | `230` | `JMPNNIL_LOCAL` | `x ~= nil` branch; `JMPNIL_LOCAL` covers `x == nil` and may now carry its slot count in `C` |
-| `95` | `CALL_SELECT_V` | `select(k, ...)` answered straight from the vararg table — no `VARARG` expansion, so a `select(i, ...)` loop is O(n) instead of O(n²). Uses a retired number, like `CLEARREG`, so the dispatch tree keeps its shape; a non-host `select` falls back to the ordinary call path |
+| `95` | `CALL_SELECT_V` | `select(k, ...)` answered straight from the vararg table — no `VARARG` expansion, so a `select(i, ...)` loop is O(n) instead of O(n²). Uses a retired number, like `CLEARREG`; a non-host `select` falls back to the ordinary call path |
+| `96–97` | `PUSH_CALL_FN`, `ASSIGN_MUL_ADD_K` | `GETLOCAL`/`GETUPVAL`/`GETGLOBAL` + `MARK` in one dispatch (the callee is pushed and its stack slot recorded), and the float update `dest = src * k1 + k2` from `MUL_RK` + `PUSH_OP_KS` + `SETLOCAL` |
 | `231–233` | `CALL_G_RR1`, `CALL_G_RR2`, `CALL_UV_S1` | Direct call of a global function with one or two register arguments (`next(t, k)`), and of an upvalue with a single expression argument (`fib(n - 1)`), both in one dispatch |
 
 Opcode `197` is `CLEARREG`: it nils a range of registers (`A` = first slot,
@@ -156,7 +157,7 @@ registers once at the loop exit rather than once per iteration.
 - **Entry NOP Skip:**
   `emit_cell` reserves one `NOP` slot per parameter/local in case it is captured later and must become a `CELL`. At the end of compilation, `proto.entry` points at the first non-`NOP` instruction; frame setup starts there, so uncaptured parameter placeholders are never dispatched. Captured slots have already been rewritten to `CELL`, so they are still executed.
 - **Balanced Dispatch Tree:**
-  `run_closure` does not walk a linear `if/elseif` opcode chain. Both the base chain (1–51) and the fused chain (52–233) are generated as balanced range trees over the opcode number, with leaves of at most four exact comparisons. A hot instruction such as `ASSIGN_RK` or `JMPF_CMP_RK` is reached in about seven `op <` tests instead of sixty to ninety `elseif` tests, which keeps LuaJIT side traces short. Adding an opcode only lengthens one leaf.
+  `run_closure` does not walk a linear `if/elseif` opcode chain. Both the base chain (1–51) and the fused chain (52–233) are generated as balanced range trees over the opcode number, with leaves of at most five exact comparisons. A hot instruction such as `ASSIGN_RK` or `JMPF_CMP_RK` is reached in about seven `op <` tests instead of sixty to ninety `elseif` tests, which keeps LuaJIT side traces short. Adding an opcode only lengthens one leaf.
 - **Fast Callback Entry (`info[4]`):**
   Root chunks wrap `run_closure` in `pcall` to format runtime errors with `format_runtime_error(err, trace)`. Inner closures (such as `__add` metamethods or `table.sort` comparators) set `info[4] = true` and invoke `run_closure` directly when called from the host.
 - **Flat Closure Record:**

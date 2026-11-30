@@ -58,8 +58,8 @@ LuaJIT is the primary target. Lua 5.4 is a compatibility smoke run; some `setfen
 
 Expected baseline:
 
-- LuaJIT: 18,806 checks, 0 failed.
-- Lua 5.4: 18,782 checks, 0 failed.
+- LuaJIT: 18,811 checks, 0 failed.
+- Lua 5.4: 18,787 checks, 0 failed.
 
 If `luajit` is unavailable in the environment, run the Lua suite and report that the primary host was not tested.
 
@@ -93,9 +93,9 @@ source
 Important details:
 
 - Instructions are stored as four numbers: `{OPCODE, A, B, C}`.
-- Normal opcodes are 1-51; fused opcodes are 52-233 (160 defined; 95-101, 104-109 and 120-131 were folded into `ASSIGN_*` and `JMPF_CMP_*`; 95 and 197 are reused for `CALL_SELECT_V` and `CLEARREG`).
+- Normal opcodes are 1-51; fused opcodes are 52-233 (162 defined; 95-101, 104-109 and 120-131 were folded into `ASSIGN_*` and `JMPF_CMP_*`; 95-97 and 197 reuse retired numbers).
 - Fused instructions skip dead slots; the program counter can advance by 8, 12, 16, 20, 24, 32, 36, 40, 48, 56, 72, or 96 numbers.
-- The dispatch loop is a generated balanced range tree over the opcode number (leaves of at most four exact tests), not a linear `if/elseif` chain.
+- The dispatch loop is a generated balanced range tree over the opcode number (leaves of at most five exact tests), not a linear `if/elseif` chain.
 - The optimizer does not shift code. It overwrites the first slot and marks the rest dead.
 - Captured locals become heap cells (`GETCELL`/`SETCELL`); loop variables can get a fresh cell per iteration.
 - Calls use `CALLD`; custom-to-custom calls push explicit VM frames instead of recursing through the host. `return f(...)` sets the `C` operand to mark a tail call; interpreted targets reuse the current frame, native targets fall through to `RET`.

@@ -51,6 +51,8 @@ return function(t)
             { 232, "CALL_G_RR2", "next2=function(x,y) return x+y end local a,b=1,2 local r=next2(a,b) return r" },
             { 233, "CALL_UV_S1", "local function f(n) if n<2 then return n end return f(n-1)+f(n-2) end return f(6)" },
             { 95, "CALL_SELECT_V", "local function f(...) local a = select(1, ...) return a end return f(1,2)" },
+            { 96, "PUSH_CALL_FN", "local function f(a,b,c) if a then return a+b+c end return 0 end local r = f(1,2,3) return r" },
+            { 97, "ASSIGN_MUL_ADD_K", "local x=1.0 for i=1,3 do x = x * 1.5 + 0.25 end return x" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -809,6 +811,31 @@ return shadowed(1, 2)
 local callit = select
 local function relay(...) return callit(2, ...) end
 return relay("a", "b", "c")
+]])
+
+    -- `ASSIGN_MUL_ADD_K`: the float update `x = x * k1 + k2`.
+    t:compare([[
+local x = 1.0
+for i = 1, 200 do
+    x = x * 1.0000001 + 0.5
+    if x > 1e9 then x = x - 1e9 end
+end
+return math.floor(x * 1e6)
+]])
+
+    -- `PUSH_CALL_FN`: calls whose arguments include constants, so the register
+    -- call fusions do not apply.
+    t:compare([[
+local function f(a, b, c) return a * 100 + b * 10 + c end
+local x = 7
+return f(1, 2, 3), f(x, 4, 5), f(6, x, 8)
+]])
+
+    t:compare([[
+function g(a, b) return a - b end
+local s = 0
+for i = 1, 5 do s = s + g(i, 1) end
+return s
 ]])
 
     t:compare([[

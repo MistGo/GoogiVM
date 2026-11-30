@@ -149,22 +149,22 @@ The Benchmarks Game cases share one `benchreal.lua` compile (24 ms).
 | Workload | Native exec | VM exec | Ratio |
 |---|---:|---:|---:|
 | nbody | 35 | 948 | 27.1x |
-| spectral-norm | 77 | 1095 | 14.2x |
-| mandelbrot | 13 | 380 | 29.2x |
-| binary-trees | 8 | 186 | 23.3x |
-| fannkuch-redux | 1 | 35 | 35.0x |
-| pidigits | 1 | 26 | 26.0x |
-| fasta | 9 | 214 | 23.8x |
-| k-nucleotide | 1 | 24 | 24.0x |
-| reverse-complement | 3 | 24 | 8.0x |
+| spectral-norm | 77 | 1094 | 14.2x |
+| mandelbrot | 14 | 384 | 27.4x |
+| binary-trees | 7 | 189 | 27.0x |
+| fannkuch-redux | 1 | 32 | 32.0x |
+| pidigits | 1 | 25 | 25.0x |
+| fasta | 8 | 209 | 26.1x |
+| k-nucleotide | 1 | 23 | 23.0x |
+| reverse-complement | 2 | 24 | 12.0x |
 | regex-redux | 2 | 4 | 2.0x |
-| micro-sieve-100k | 3 | 36 | 12.0x |
-| micro-fib-30 | 32 | 1304 | 40.8x |
-| micro-closures-1m | 8 | 600 | 75.0x |
-| micro-float-5m | 29 | 1252 | 43.2x |
+| micro-sieve-100k | 2 | 35 | 17.5x |
+| micro-fib-30 | 31 | 1279 | 41.3x |
+| micro-closures-1m | 9 | 554 | 61.6x |
+| micro-float-5m | 30 | 943 | 31.4x |
 
-Total: native **222 ms**, GoogiVM **6,128 ms** — **27.6x**.
-The VM compile time is 13 ms for `benchreal.lua` and ≤1 ms per microbenchmark.
+Total: native **220 ms**, GoogiVM **5,743 ms** — **26.1x**.
+The VM compile time is 12 ms for `benchreal.lua` and ≤1 ms per microbenchmark.
 
 ### MIPS (guest dispatches per second)
 
@@ -174,15 +174,16 @@ an instrumented VM, divided by the uninstrumented time):
 | Microbenchmark | Dispatches | Clean ms | Mdispatches/s |
 |---|---:|---:|---:|
 | sieve 100k | 614,022 | 37 | 16.6 |
-| `fib(30)` | 10,770,158 | 1270 | 8.5 |
-| 1M closure upvalues | 9,000,022 | 592 | 15.2 |
-| 5M float iterations | 25,000,011 | 1252 | 20.0 |
+| `fib(30)` | 10,770,157 | 1293 | 8.3 |
+| 1M closure upvalues | 8,000,021 | 541 | 14.8 |
+| 5M float iterations | 15,000,011 | 925 | 16.2 |
 
 `fib(30)` moves fewer but heavier dispatches after `CALL_UV_S1`: 18.8M simple
 dispatches became 10.8M that each perform the argument's arithmetic and the
-frame push, and the wall time fell from 1.5 s to 1.3 s. The other three
-workloads still run at 14-20 million dispatches per second under LuaJIT with
-the JIT off, or about 50-69 ns per dispatch.
+frame push, and the wall time fell from 1.5 s to 1.3 s. `PUSH_CALL_FN` removed
+one dispatch per closure call (9M to 8M) and `ASSIGN_MUL_ADD_K` cut the float
+loop from 25M to 15M dispatches and 1.25 s to 0.93 s. The remaining workloads
+run at 8-17 million dispatches per second under LuaJIT with the JIT off.
 
 FiOne is not part of this pipeline: it consumes `luac5.1` bytecode and needs
 the `bit` library, so it cannot run on PUC 5.1, and its "compile" column would
@@ -210,6 +211,8 @@ measured with `benchmarks/pipeline/profile.lua` on LuaJIT `-joff`.
 | `while i < j do t[i], t[j] = t[j], t[i]; i = i + 1; j = j - 1 end` | 8 | 1 | `SWAP_INDEX_STEP` |
 | `fib(n - 1) + fib(n - 2)` | 6 per call | 3 per call | `CALL_UV_S1` folds `GETUPVAL` + `MARK` + the argument's arithmetic + `CALLD`; fib(30) drops from 18,847,766 dispatches to 10,770,158 |
 | `for i = 1, n do s = s + select(i, ...) end` | O(n) argument expansion per call | one `va[i]` read | `CALL_SELECT_V` answers `select` from the vararg table; the varargs workload drops from 891 ms to 569 ms |
+| `x = x * 1.0000001 + 0.5` | 5 | 3 | `ASSIGN_MUL_ADD_K` folds `MUL_RK` + `PUSH_OP_KS` + `SETLOCAL`; the 5M float loop drops from 1238 ms to 941 ms |
+| `f(...)` for a known local/upvalue/global callee | +1 for `MARK` | +0 | `PUSH_CALL_FN` pushes the callee and records the call slot in one dispatch |
 
 `SWAP_INDEX` and `SWAP_INDEX_STEP` also had their two table reads in the wrong
 order (`t[i]` before `t[j]`), which was observable through `__index`; both now
@@ -217,24 +220,23 @@ read in source order.
 
 ### Remaining
 
-1. **Call/return path (`fib`, closures).** `RET`, `CALLD` and `MARK` still
-   dominate `fib`. `CALL_UV_S1` now folds `GETUPVAL` + `MARK` + the argument's
-   arithmetic + `CALLD` for non-tail calls; what remains is the tail-call shape
-   (`return f(a + b)`, which needs the frame-reuse path inside the fused
-   opcode) and dropping `MARK` entirely when the call site already knows its
-   result count. Expected 1.2-1.4x on call-heavy code.
-2. **Condition chains (`(a and b) or c`).** `if i > 10 and i < 50 or i > 90`
-   still costs three conditional dispatches per iteration because the `and`
-   result is materialised as a boolean and re-tested by a plain `TESTT`.
-   A `TESTT`-consuming fold would remove one dispatch.
-3. **Numeric back-edge with a branch body.** A loop whose first body statement
-   is an `if` cannot fold into `FORLOOP`, so the step still costs one dispatch.
-   A `FORLOOP` + compare fusion would cover it.
-4. **Varargs.** `...` expansion copies every argument per use; the `select`
-   fast path is in place (`varargs` is ~49x native on JIT-off).
-5. **Table access.** `binary-trees` and table-heavy code still pay for
+1. **Tail calls (`return f(i + 1, n, acc + i)`).** Dispatch count is now six per
+   iteration after `PUSH_CALL_FN`, but the `CALLD` tail branch still dominates:
+   it copies the parameters, clears the rest of the callee window and rebinds
+   about fifteen frame fields every iteration. Trimming that branch (for
+   example skipping the register wipe when the frame is immediately reused) is
+   the next lever, not another opcode.
+2. **Branchy loop bodies.** A numeric `for` whose body is `if <cmp> then ... end`
+   cannot fold the comparison into the back-edge, so `branch_and_or` still costs
+   five dispatches per iteration (three comparisons, the step, the store)
+   against FiOne's four. A `FORLOOP` + compare fusion is the remaining lever.
+3. **Varargs.** `select(k, ...)` is read straight from the vararg table now, but
+   expanding `...` into a multi-return (`f(...)`, `{...}`) still copies every
+   argument.
+4. **Table access.** `binary-trees` and table-heavy code still pay for
    `FIELD`/`INDEX`/`SELF`; monomorphic inline caches (one `(table, key)` check
-   per site) would help OOP-heavy workloads.
+   per site) would help OOP-heavy workloads, and `table.sort` comparators still
+   pay the host-to-guest entry cost.
 
 
 ---

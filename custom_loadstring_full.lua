@@ -283,6 +283,10 @@ local FOP = {
     -- `select(k, ...)` answered straight from the vararg table. Reuses the
     -- retired 95 slot so the dispatch tree needs no new top-level branch.
     CALL_SELECT_V = 95,
+    -- Push a known callee and record the call register in one dispatch
+    -- (`GETLOCAL`/`GETUPVAL`/`GETGLOBAL` + `MARK`), and the float-loop update
+    -- `dest = src * k1 + k2` from `MUL_RK` + `PUSH_OP_KS` + `SETLOCAL`.
+    PUSH_CALL_FN = 96, ASSIGN_MUL_ADD_K = 97,
 
 }
 
@@ -1369,6 +1373,29 @@ run_closure = function(fn, trace, ...)
                                             end
                                             pc = pc + 16
                                         end
+                                    elseif op == 96 then
+                                        -- Push a known callee and record the
+                                        -- call register, replacing
+                                        -- GETLOCAL/GETUPVAL/GETGLOBAL + MARK.
+                                        local kind = C[pc + 1]
+                                        local f
+                                        if kind == 1 then
+                                            f = S[base + C[pc + 2] - 1]
+                                        elseif kind == 2 then
+                                            f = U[C[pc + 2] + 4].v
+                                        else
+                                            f = e[K[C[pc + 2]]]
+                                        end
+                                        top = top + 1
+                                        S[top] = f
+                                        S[base + C[pc + 3] - 1] = top
+                                        pc = pc + 8
+                                    elseif op == 97 then
+                                        -- dest = src * k1 + k2 (float update).
+                                        local src = base + C[pc + 2] - 1
+                                        S[base + C[pc + 1] - 1] =
+                                            S[src] * K[C[pc + 3]] + K[C[pc + 4]]
+                                        pc = pc + 24
                                     else
                                         error("bad fused bytecode", 0)
                                     end
@@ -6465,6 +6492,20 @@ local function custom_loadstring(source, env, opts)
                 end
             end
 
+            -- Push a known callee and its call register in one dispatch:
+            -- GETLOCAL/GETUPVAL/GETGLOBAL; MARK. Runs last so the specialised
+            -- call fusions above still see the plain MARK shape.
+            for pc = 1, n, 4 do
+                if not dead[pc] and pc + 4 <= n and
+                   (co[pc] == GETLOCAL or co[pc] == GETUPVAL or co[pc] == GETGLOBAL) and
+                   not dead[pc + 4] and co[pc + 4] == MARK and co[pc + 6] == 0 and
+                   no_targets(pc, 2) then
+                    local kind = (co[pc] == GETLOCAL) and 1
+                                 or ((co[pc] == GETUPVAL) and 2 or 3)
+                    put(pc, FOP.PUSH_CALL_FN, kind, co[pc + 1], co[pc + 5], 2)
+                end
+            end
+
             -- Three consecutive constant list elements -> one store.
             for pc = 1, n, 4 do
                 if not dead[pc] and co[pc] == FOP.SETLIST_K then
@@ -7260,6 +7301,20 @@ local function custom_loadstring(source, env, opts)
                             end
                         end
                     end
+                end
+            end
+
+            -- `dest = src * k1 + k2`: MUL_RK; PUSH_OP_KS (ADD); SETLOCAL.
+            -- Last, because PUSH_OP_KS is itself produced by the arithmetic
+            -- chain pass above.
+            for pc = 1, n, 4 do
+                if not dead[pc] and co[pc] == FOP.MUL_RK and
+                   pc + 20 <= n and not dead[pc + 12] and
+                   co[pc + 12] == FOP.PUSH_OP_KS and co[pc + 16] == 13 and
+                   not dead[pc + 20] and co[pc + 20] == SETLOCAL and
+                   no_targets(pc, 6) then
+                    put(pc, FOP.ASSIGN_MUL_ADD_K, co[pc + 21], co[pc + 1], co[pc + 2], 6)
+                    co[pc + 4] = co[pc + 13]
                 end
             end
         end
