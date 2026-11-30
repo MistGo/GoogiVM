@@ -56,6 +56,8 @@ return function(t)
             { 234, "TAIL_CALL_UV3", "local function loop(i,n,a) if i>n then return a end return loop(i+1,n,a+i) end return loop(1,5,0)" },
             { 235, "ACC_MUL_INDEX2_FORLOOP", "local a,b,j={1,2},{[1]={3,4},[2]={5,6}},1 local s=0 for k=1,2 do s=s+a[k]*b[k][j] end return s" },
             { 236, "ACC_INDEX2_INDEX2_FORLOOP", "local a,b,j={{1,2},{3,4}},{{5,6},{7,8}},1 local s=0 for k=1,2 do s=s+a[k][k]*b[k][j] end return s" },
+            { 237, "NBODY_DIST2", "local x,y,z={1,3},{2,4},{3,5} local i,j=1,2 local dx=x[j]-x[i] local dy=y[j]-y[i] local dz=z[j]-z[i] local d2=dx*dx+dy*dy+dz*dz return d2" },
+            { 238, "NBODY_UPDATE6", "local vx,vy,vz={0,0},{0,0},{0,0} local x,y,z={1,3},{2,4},{3,5} local i,j=1,2 local dx=x[j]-x[i] local dy=y[j]-y[i] local dz=z[j]-z[i] local inv=1 vx[i]=vx[i]+dx*inv vy[i]=vy[i]+dy*inv vz[i]=vz[i]+dz*inv vx[j]=vx[j]-dx*inv vy[j]=vy[j]-dy*inv vz[j]=vz[j]-dz*inv return vx[1]" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -972,6 +974,79 @@ for i = 2, 1, -1 do
     total = total + s
 end
 return total
+]])
+
+    -- `NBODY_DIST2`: the nbody distance kernel. The three coordinate
+    -- differences and their squares must be evaluated in source order.
+    t:compare([[
+local x, y, z = { 0, 3 }, { 0, 4 }, { 0, 12 }
+local i, j = 1, 2
+local dx = x[j] - x[i]
+local dy = y[j] - y[i]
+local dz = z[j] - z[i]
+local d2 = dx * dx + dy * dy + dz * dz
+return dx, dy, dz, d2
+]])
+
+    t:compare([[
+local log = {}
+local function vec(name, v)
+    return setmetatable({}, {
+        __index = function(_, k) log[#log + 1] = name .. k; return v[k] end,
+    })
+end
+local x, y, z = vec("x", { 1, 4 }), vec("y", { 2, 6 }), vec("z", { 3, 8 })
+local i, j = 1, 2
+local dx = x[j] - x[i]
+local dy = y[j] - y[i]
+local dz = z[j] - z[i]
+local d2 = dx * dx + dy * dy + dz * dz
+return dx, dy, dz, d2, table.concat(log, ",")
+]])
+
+    -- `NBODY_UPDATE6`: the six velocity updates, including `__newindex`.
+    t:compare([[
+local vx, vy, vz = { 1, 2 }, { 3, 4 }, { 5, 6 }
+local x, y, z = { 1, 2 }, { 1, 1 }, { 1, 1 }
+local i, j = 1, 2
+local dx = x[j] - x[i]
+local dy = y[j] - y[i]
+local dz = z[j] - z[i]
+local inv = 0.5
+vx[i] = vx[i] + dx * inv
+vy[i] = vy[i] + dy * inv
+vz[i] = vz[i] + dz * inv
+vx[j] = vx[j] - dx * inv
+vy[j] = vy[j] - dy * inv
+vz[j] = vz[j] - dz * inv
+return vx[1], vy[1], vz[1], vx[2], vy[2], vz[2]
+]])
+
+    t:compare([[
+local log = {}
+local function slot(name, t)
+    return setmetatable(t, {
+        __index = function(_, k) log[#log + 1] = "get " .. name .. k; return 0 end,
+        __newindex = function(tt, k, v)
+            log[#log + 1] = "set " .. name .. k
+            rawset(tt, k, v)
+        end,
+    })
+end
+local vx, vy, vz = slot("vx", {}), slot("vy", {}), slot("vz", {})
+local x, y, z = { 1, 2 }, { 1, 1 }, { 1, 1 }
+local i, j = 1, 2
+local dx = x[j] - x[i]
+local dy = y[j] - y[i]
+local dz = z[j] - z[i]
+local inv = 2
+vx[i] = vx[i] + dx * inv
+vy[i] = vy[i] + dy * inv
+vz[i] = vz[i] + dz * inv
+vx[j] = vx[j] - dx * inv
+vy[j] = vy[j] - dy * inv
+vz[j] = vz[j] - dz * inv
+return table.concat(log, "|")
 ]])
 
     t:compare([[

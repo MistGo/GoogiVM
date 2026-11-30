@@ -289,6 +289,12 @@ local FOP = {
     -- `acc = acc + t1[i][k] * t2[k][j]`, the two-level-index form of the same
     -- inner loop, plus the numeric-for step.
     ACC_INDEX2_INDEX2_FORLOOP = 236,
+    -- The nbody distance kernel: three coordinate differences, their squares
+    -- and the sum, in one dispatch.
+    NBODY_DIST2 = 237,
+    -- The nbody velocity update: `v[i] += d * inv` and `v[j] -= d * inv` for
+    -- the x, y and z axes, in one dispatch.
+    NBODY_UPDATE6 = 238,
     -- `select(k, ...)` answered straight from the vararg table. Reuses the
     -- retired 95 slot so the dispatch tree needs no new top-level branch.
     CALL_SELECT_V = 95,
@@ -3723,6 +3729,52 @@ run_closure = function(fn, trace, ...)
                                                 else
                                                     pc = pc + C[pc + 11]
                                                 end
+                                            elseif op == 237 then
+                                                -- `dx = x[j] - x[i]`,
+                                                -- `dy`, `dz`, and
+                                                -- `d2 = dx*dx + dy*dy +
+                                                -- dz*dz` in one dispatch.
+                                                -- The reads stay in source
+                                                -- order.
+                                                local xr = base + C[pc + 1] - 1
+                                                local yr = base + C[pc + 2] - 1
+                                                local zr = base + C[pc + 3] - 1
+                                                local ii = S[base + C[pc + 4] - 1]
+                                                local jj = S[base + C[pc + 5] - 1]
+                                                local x = S[xr]
+                                                local dx = x[jj] - x[ii]
+                                                local y = S[yr]
+                                                local dy = y[jj] - y[ii]
+                                                local z = S[zr]
+                                                local dz = z[jj] - z[ii]
+                                                S[base + C[pc + 6] - 1] = dx
+                                                S[base + C[pc + 7] - 1] = dy
+                                                S[base + C[pc + 8] - 1] = dz
+                                                S[base + C[pc + 9] - 1] =
+                                                    dx * dx + dy * dy + dz * dz
+                                                pc = pc + C[pc + 10]
+                                            elseif op == 238 then
+                                                -- `vx[i] += dx*inv`,
+                                                -- `vy[i] += dy*inv`,
+                                                -- `vz[i] += dz*inv`, then the
+                                                -- same three subtractions at
+                                                -- `j`, in one dispatch.
+                                                local vx = S[base + C[pc + 1] - 1]
+                                                local vy = S[base + C[pc + 2] - 1]
+                                                local vz = S[base + C[pc + 3] - 1]
+                                                local ii = S[base + C[pc + 4] - 1]
+                                                local jj = S[base + C[pc + 5] - 1]
+                                                local dx = S[base + C[pc + 6] - 1]
+                                                local dy = S[base + C[pc + 7] - 1]
+                                                local dz = S[base + C[pc + 8] - 1]
+                                                local inv = S[base + C[pc + 9] - 1]
+                                                vx[ii] = vx[ii] + dx * inv
+                                                vy[ii] = vy[ii] + dy * inv
+                                                vz[ii] = vz[ii] + dz * inv
+                                                vx[jj] = vx[jj] - dx * inv
+                                                vy[jj] = vy[jj] - dy * inv
+                                                vz[jj] = vz[jj] - dz * inv
+                                                pc = pc + C[pc + 10]
                                             else
                                                 error("bad fused bytecode", 0)
                                             end
@@ -5520,6 +5572,17 @@ local function custom_loadstring(source, env, opts)
                     end
                     if p ~= last and targets[p] then
                         return false
+                    end
+                end
+                return true
+            end
+            -- Keep a fusion from changing behaviour when a destination
+            -- register aliases one of its sources.
+            local function all_differ(...)
+                local v = { ... }
+                for i = 1, #v do
+                    for j = i + 1, #v do
+                        if v[i] == v[j] then return false end
                     end
                 end
                 return true
@@ -7561,6 +7624,107 @@ local function custom_loadstring(source, env, opts)
                     co[pc + 9] = var
                     co[pc + 10] = nxt
                     co[pc + 11] = 60
+                end
+            end
+
+            -- `dx = x[j] - x[i]; dy = y[j] - y[i]; dz = z[j] - z[i];
+            -- d2 = dx*dx + dy*dy + dz*dz` (the nbody distance kernel):
+            -- INDEX_RR x2; SUB; SETLOCAL; INDEX_RR x2; SUB; SETLOCAL;
+            -- INDEX_RR x2; SUB; SETLOCAL; MUL_RR x2; ADD; MUL_RR; ADD;
+            -- SETLOCAL.
+            for pc = 1, n, 4 do
+                if not dead[pc] and pc + 141 <= n and
+                   co[pc] == FOP.INDEX_RR and
+                   not dead[pc + 12] and co[pc + 12] == FOP.INDEX_RR and
+                   not dead[pc + 24] and co[pc + 24] == SUB and
+                   not dead[pc + 28] and co[pc + 28] == SETLOCAL and
+                   not dead[pc + 32] and co[pc + 32] == FOP.INDEX_RR and
+                   not dead[pc + 44] and co[pc + 44] == FOP.INDEX_RR and
+                   not dead[pc + 56] and co[pc + 56] == SUB and
+                   not dead[pc + 60] and co[pc + 60] == SETLOCAL and
+                   not dead[pc + 64] and co[pc + 64] == FOP.INDEX_RR and
+                   not dead[pc + 76] and co[pc + 76] == FOP.INDEX_RR and
+                   not dead[pc + 88] and co[pc + 88] == SUB and
+                   not dead[pc + 92] and co[pc + 92] == SETLOCAL and
+                   not dead[pc + 96] and co[pc + 96] == FOP.MUL_RR and
+                   not dead[pc + 108] and co[pc + 108] == FOP.MUL_RR and
+                   not dead[pc + 120] and co[pc + 120] == ADD and
+                   not dead[pc + 124] and co[pc + 124] == FOP.MUL_RR and
+                   not dead[pc + 136] and co[pc + 136] == ADD and
+                   not dead[pc + 140] and co[pc + 140] == SETLOCAL then
+                    local xr = co[pc + 1]
+                    local jr = co[pc + 2]
+                    local ir = co[pc + 14]
+                    local dxr = co[pc + 29]
+                    local yr = co[pc + 33]
+                    local dyr = co[pc + 61]
+                    local zr = co[pc + 65]
+                    local dzr = co[pc + 93]
+                    local d2r = co[pc + 141]
+                    if co[pc + 13] == xr and
+                       co[pc + 34] == jr and co[pc + 66] == jr and
+                       co[pc + 46] == ir and co[pc + 78] == ir and
+                       co[pc + 45] == yr and co[pc + 77] == zr and
+                       co[pc + 97] == dxr and co[pc + 98] == dxr and
+                       co[pc + 109] == dyr and co[pc + 110] == dyr and
+                       co[pc + 125] == dzr and co[pc + 126] == dzr and
+                       all_differ(xr, yr, zr, ir, jr, dxr, dyr, dzr, d2r) and
+                       no_targets(pc, 36) then
+                        put(pc, FOP.NBODY_DIST2, xr, yr, zr, 36)
+                        co[pc + 4] = ir
+                        co[pc + 5] = jr
+                        co[pc + 6] = dxr
+                        co[pc + 7] = dyr
+                        co[pc + 8] = dzr
+                        co[pc + 9] = d2r
+                        co[pc + 10] = 144
+                    end
+                end
+            end
+
+            -- The six velocity updates of the nbody inner loop
+            -- (`v[i] += d*inv` and `v[j] -= d*inv` per axis) in one dispatch.
+            for pc = 1, n, 4 do
+                if not dead[pc] and pc + 245 <= n and
+                   co[pc] == FOP.SETINDEX_ADD_MUL_RRR and
+                   not dead[pc + 48] and co[pc + 48] == FOP.SETINDEX_ADD_MUL_RRR and
+                   not dead[pc + 96] and co[pc + 96] == FOP.SETINDEX_ADD_MUL_RRR and
+                   not dead[pc + 144] and co[pc + 144] == FOP.SETINDEX_ADD_MUL_RRR and
+                   not dead[pc + 192] and co[pc + 192] == FOP.SETINDEX_ADD_MUL_RRR and
+                   not dead[pc + 240] and co[pc + 240] == FOP.SETINDEX_ADD_MUL_RRR then
+                    local vx = co[pc + 1]
+                    local ir = co[pc + 2]
+                    local dxr = co[pc + 3]
+                    local inv = co[pc + 4]
+                    local vy = co[pc + 49]
+                    local dyr = co[pc + 51]
+                    local vz = co[pc + 97]
+                    local dzr = co[pc + 99]
+                    local jr = co[pc + 146]
+                    if co[pc + 50] == ir and co[pc + 98] == ir and
+                       co[pc + 52] == inv and co[pc + 100] == inv and
+                       co[pc + 148] == inv and co[pc + 196] == inv and
+                       co[pc + 244] == inv and
+                       co[pc + 53] == ADD and co[pc + 101] == ADD and
+                       co[pc + 5] == ADD and
+                       co[pc + 149] == SUB and
+                       co[pc + 197] == SUB and
+                       co[pc + 245] == SUB and
+                       co[pc + 145] == vx and co[pc + 147] == dxr and
+                       co[pc + 193] == vy and co[pc + 195] == dyr and
+                       co[pc + 241] == vz and co[pc + 243] == dzr and
+                       co[pc + 194] == jr and co[pc + 242] == jr and
+                       all_differ(vx, vy, vz, ir, jr, dxr, dyr, dzr, inv) and
+                       no_targets(pc, 72) then
+                        put(pc, FOP.NBODY_UPDATE6, vx, vy, vz, 72)
+                        co[pc + 4] = ir
+                        co[pc + 5] = jr
+                        co[pc + 6] = dxr
+                        co[pc + 7] = dyr
+                        co[pc + 8] = dzr
+                        co[pc + 9] = inv
+                        co[pc + 10] = 288
+                    end
                 end
             end
 

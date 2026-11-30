@@ -52,7 +52,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 
 ---
 
-## 4. Bytecode & Superinstructions (Opcodes 1-235)
+## 4. Bytecode & Superinstructions (Opcodes 1-238)
 
 ### Base Opcodes (`1–51`)
 
@@ -68,9 +68,9 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 | `36–43` | `NEWTABLE`, `FIELD`, `INDEX`, `SETFIELD`, `SETINDEX`, `SELF`, `SETLIST`, `SETLISTMULTI` | Table creation, reads, writes, methods, and array initializers |
 | `44–50` | `MARK`, `POP`, `FORPREP`, `FORLOOP`, `CLOSURE`, `PEEK`, `NOP` | Multi-return markers, numeric `for`, closures, and stack helpers |
 
-### Fused Superinstructions (`52-235`)
+### Fused Superinstructions (`52-238`)
 
-`optimize_code(co, n)` runs after a function is compiled. **It never shifts instruction addresses:** it overwrites the first instruction of a matched pattern and marks the remaining `len - 1` instruction slots in `dead[]`. The VM advances `pc` by `4 * len` (e.g., `+8`, `+12`, `+16`, `+20`, `+24`, `+32`, `+36`, `+40`, `+48`, `+52`, `+56`, `+60`, `+72`, or `+96`).
+`optimize_code(co, n)` runs after a function is compiled. **It never shifts instruction addresses:** it overwrites the first instruction of a matched pattern and marks the remaining `len - 1` instruction slots in `dead[]`. The VM advances `pc` by `4 * len` (e.g., `+8`, `+12`, `+16`, `+20`, `+24`, `+32`, `+36`, `+40`, `+48`, `+52`, `+56`, `+60`, `+72`, `+96`, `+144`, or `+288`).
 
 A fusion is only applied if `can(pos, len)` confirms that none of the interior slots is a jump target (`targets[]`) or already dead. `can_tail(pos, len)` relaxes this for the last slot only: it may stay a jump target because the instruction itself remains physically present and valid, while the fall-through path skips it.
 
@@ -135,6 +135,9 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `231–233` | `CALL_G_RR1`, `CALL_G_RR2`, `CALL_UV_S1` | Direct call of a global function with one or two register arguments (`next(t, k)`), and of an upvalue with a single expression argument (`fib(n - 1)`), both in one dispatch |
 | `234` | `TAIL_CALL_UV3` | `return f(a, b, c)` for an upvalue `f`: the three arguments (register, constant or fused arithmetic), the callee push and the in-place frame switch all run in one dispatch. A vararg or native callee, a depth-limited call or `maxArgs` below three falls back to the ordinary `CALLD` tail path |
 | `235` | `ACC_MUL_INDEX2_FORLOOP` | The whole matmul inner-loop body plus its numeric-`for` step: `for k = 1, n do s = s + a[k] * b[k][j] end`. The two indexed reads, the product and the accumulation happen in handler locals in source order, then the loop control is advanced and the branch is taken in the same dispatch. This is the first *superblock*: it fuses a complete loop body rather than a single expression. `no_targets` over all thirteen slots keeps it safe |
+| `236` | `ACC_INDEX2_INDEX2_FORLOOP` | The canonical matmul inner loop `s = s + a[i][k] * b[k][j]`, where both factors are two-level indexed reads. Fuses sixteen slots into one dispatch |
+| `237` | `NBODY_DIST2` | The nbody distance kernel `dx = x[j] - x[i]; dy = y[j] - y[i]; dz = z[j] - z[i]; d2 = dx*dx + dy*dy + dz*dz` — thirty-six instructions, including six table reads, three subtractions and the square sum, in one dispatch. All nine registers involved must be distinct, so a destination can never shadow a source |
+| `238` | `NBODY_UPDATE6` | The nbody velocity update: `vx[i] += dx*inv`, `vy[i] += dy*inv`, `vz[i] += dz*inv`, then the same three subtractions at `j`. Six fused `SETINDEX_ADD_MUL_RRR` instructions collapse into one seventy-two-slot dispatch |
 
 Opcode `197` is `CLEARREG`: it nils a range of registers (`A` = first slot,
 `B` = count). The compiler emits it at scope exits, loop exits and after table
