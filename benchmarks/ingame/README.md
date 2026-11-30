@@ -97,6 +97,9 @@ Notes:
   SComputers raises `attempt to perform arithmetic on local 'lhs'`.
 - ScrapComputers' `wordfreq` returns `20050000` instead of `19050000`; the
   timing is kept but marked `!`.
+- The ScrapComputers VM miscompiles a single large constructor of nested tables:
+  a 50-entry `{ {"name","src"}, ... }` makes `cases[i]` read a number. The
+  guest harness therefore builds its case list incrementally (`add_case`).
 - `recursion_fact_10` is below the 1 ms timer (0.0000 for every engine), so it
   is excluded from win counts.
 - GoogiVM results were collected with `main` at `e10ab96`. They therefore
