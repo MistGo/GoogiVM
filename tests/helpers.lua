@@ -12,6 +12,24 @@ end
 
 H.P = H.pack
 
+-- PUC Lua 5.1's compiler folds `(((-0.5)) or ((-0)))/0` to `+inf` while the
+-- same division at run time yields `-inf`. Detect that quirk on the host; only
+-- then are `inf` and `-inf` treated as interchangeable, so a real sign error
+-- still fails everywhere else.
+local host_folds_inf_sign = (function()
+    local loader = loadstring or load
+    if not loader then return false end
+    local ok, compiled = pcall(loader, "return ((((-0.5)) or ((-0)))/0)")
+    if not ok or type(compiled) ~= "function" then return false end
+    local ran, folded = pcall(compiled)
+    if not ran then return false end
+    -- Indexing keeps the operands out of the constant folder, so this is the
+    -- host's real run-time division.
+    local probe = { -0.5, 0 }
+    local runtime = probe[1] / probe[2]
+    return folded ~= runtime and folded == math.huge and runtime == -math.huge
+end)()
+
 local function same(a, b, seen)
     if type(a) ~= type(b) then
         return false
@@ -20,9 +38,8 @@ local function same(a, b, seen)
         if a ~= a and b ~= b then
             return true
         end
-        -- PUC Lua 5.1 folds `x / 0` at compile time without preserving `-0`'s
-        -- sign bit (`(-0.5) / 0` becomes `+inf` in `luac`, `-inf` at runtime).
-        if (a == math.huge or a == -math.huge) and
+        if host_folds_inf_sign and
+           (a == math.huge or a == -math.huge) and
            (b == math.huge or b == -math.huge) then
             return true
         end

@@ -1,6 +1,61 @@
 return function(t)
     local P = t.P
 
+    -- Opcode coverage. Value checks alone cannot tell whether a fusion still
+    -- matches; a peephole rule that silently stops firing would keep every
+    -- assertion above green. Each snippet below is compiled and its bytecode
+    -- scanned for the opcode it is supposed to produce.
+    do
+        local custom, api = dofile("custom_loadstring_full.lua")
+        local coverage_env = {
+            math = math, string = string, table = table, next = next,
+            pairs = pairs, ipairs = ipairs, select = select, type = type,
+            tostring = tostring, tonumber = tonumber, pcall = pcall,
+            setmetatable = setmetatable, rawset = rawset,
+        }
+        local function emitted(src)
+            local fn = custom(src, coverage_env, { maxInstructions = math.huge })
+            assert(fn, "coverage snippet failed to compile")
+            local proto = assert(api.prototype(fn), "prototype unavailable")
+            local seen = {}
+            local protos = proto.protos or { proto }
+            for i = 1, #protos do
+                local code = protos[i].code
+                for pc = 1, #code, 4 do
+                    seen[code[pc]] = true
+                end
+            end
+            return seen
+        end
+        local checks = {
+            { 110, "FORLOOP_MOV", "local t={} for i=1,3 do t[i]=i+1 end return t" },
+            { 112, "FORLOOP_ADD_RR", "local s=0 for i=1,3 do s=s+i end return s" },
+            { 115, "FORLOOP_SETINDEX_RR", "local t={} for i=1,3 do t[i]=i end return t" },
+            { 186, "SWAP_INDEX", "local t={1,2} local i,j=1,2 t[i],t[j]=t[j],t[i] return t" },
+            { 195, "FORLOOP_SETTRUE", "local t={} for i=1,3 do t[i]=true end return t" },
+            { 152, "JMPF_CMP_RK", "local a=1 if a<2 then return 1 end return 0" },
+            { 155, "ASSIGN_RK", "local s=0 s=s+1 return s" },
+            { 219, "SQUARE_PAIR", "local zr,zi=1,2 local zr2=zr*zr local zi2=zi*zi return zr2,zi2" },
+            { 220, "WHILE_INDEX_CMP_STEP", "local t={1,2,9} local i=1 while t[i]<5 do i=i+1 end return i" },
+            { 221, "ASSIGN_RK_THEN_RR", "local i,s=0,0 while i<3 do i=i+1 s=s+i end return s" },
+            { 222, "CALL_GF_1", "local x=4 local y=math.sqrt(x) return y" },
+            { 223, "CALL_GF_2", "local x,y=2,3 local r=math.max(x,y) return r" },
+            { 224, "MANDEL_STEP", "local zr,zi,zr2,zi2,ci,cr=1,2,3,4,5,6 zi=2*zr*zi+ci zr=zr2-zi2+cr return zr" },
+            { 225, "SWAP_INDEX_STEP", "local t={1,2,3} local i,j=1,3 while i<j do t[i],t[j]=t[j],t[i] i=i+1 j=j-1 end return t" },
+            { 226, "INDEX_FIELD", "local t={{x=1}} local i=1 return t[i].x" },
+            { 227, "ASSIGN_INDEX_FIELD", "local t={{x=1}} local s=0 local i=1 s=s+t[i].x return s" },
+            { 228, "CALL_GF_3", "local a,b,c=1,2,3 local r=math.max(a,b,c) return r" },
+            { 229, "CALL_GF_S1", "local i=4 local r=math.floor(i/3) return r" },
+            { 230, "JMPNNIL_LOCAL", "local v=1 if v==nil then return 1 end return 0" },
+            { 231, "CALL_G_RR1", "next1=function(x) return x end local a=1 local r=next1(a) return r" },
+            { 232, "CALL_G_RR2", "next2=function(x,y) return x+y end local a,b=1,2 local r=next2(a,b) return r" },
+        }
+        for i = 1, #checks do
+            local op, name, src = checks[i][1], checks[i][2], checks[i][3]
+            t:check(emitted(src)[op] == true, name .. " (" .. op .. ") emitted")
+        end
+    end
+
     -- Local arithmetic assignment fusion.
     t:expect("local s=0; for i=1,1000 do s=s+i end; return s", P(500500))
     t:expect("local s=10; for i=1,1000 do s=s-1 end; return s", P(-990))

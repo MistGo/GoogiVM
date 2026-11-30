@@ -86,7 +86,7 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `132–133` | `TFOR_2`, `TFOR_1` | Full generic `for` header fused into 1 dispatch; runs `ipairs` and `pairs`/`next` directly in-VM without per-iteration function call overhead |
 | `134–141` | `NEWTABLE_LOCAL`, `SETLIST_R`, `SETLIST_K`, `SETLIST_ADD_RK`, `NEWTABLE_FIELD_R`/`K`, `NEWTABLE_SETINDEX_R`, `NEWTABLE_LIST3_ADD_RK` | Fast table allocation and inline array/hash constructor population |
 | `143–144` | `ADD_ASSIGN_BINOP_RR`, `SETLOCAL_BOOL` | In-place update with an in-VM `__add` frame push; `dest = true/false` |
-| `147–150` | `TESTF_CMP_RR`/`RK`, `TESTT_CMP_RR`/`RK` | Comparison fused with the short-circuit test of `and`/`or`; the comparison kind (23–28) rides in the dead slot |
+| `147-150` | `TESTF_CMP_RR`/`RK`, `TESTT_CMP_RR`/`RK` | Comparison fused with the short-circuit test of `and`/`or`; the comparison kind (23–28) rides in the dead slot. When such a test is the only jump into a following `TESTF`/`TESTT`, the jump is redirected past it, so the boolean is never pushed and popped. |
 | `151–153` | `JMPF_CMP_RR`, `JMPF_CMP_RK`, `JMPF_CMP_K` | Comparison fused with `JMPF` for `if`/`while`/`until` (and short-circuit `and`/`or` clauses; negative kind jumps when true); the kind replaces 18 separate opcodes |
 | `154–156` | `ASSIGN_RR`, `ASSIGN_RK`, `ASSIGN_INDEX` | Compound assignment for all seven arithmetic operators; the operator (ADD=13 .. CONCAT=19) rides in the dead slot, replacing 7 separate opcodes |
 | `157` | `SWAP` | `a, b = b, a` |
@@ -104,7 +104,7 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `196` | `ASSIGN_MUL3_ADD` | `dest = k * a * b + c` (mandelbrot inner assignment) |
 | `198` | `INDEX_ADD_RK` | `t[a + k]`: `GETLOCAL t; ADD_RK a k; INDEX` collapsed into one dispatch |
 | `199` | `MUL_ADD_SETLOCAL` | `dest = c + b * a` for the stack form `MUL; ADD; SETLOCAL`, preserving `__mul`/`__add` operand order |
-| `200` | `INDEX_CMP_JMPF` | `t[k] <op> v` fused with `JMPF`; the table is a local/upvalue and the right operand is a local/constant. Operand descriptors use `+register` and `-upvalue`/`-constant` |
+| `200` | `INDEX_CMP_JMPF` | `t[k] <op> v` fused with `JMPF`; the table is a local/upvalue and the right operand a local, upvalue or constant, whether the comparison was still a bare branch or had already been folded with its `JMPF` into `JMPF_CMP_K`. A constant bound lets `WHILE_INDEX_CMP_STEP` (220) fire for `while t[i] < 5 do i = i + 1 end`. |
 | `201` | `ASSIGN_SUB_ADD` | `dest = (a - b) + c` for the mandelbrot `zr` update |
 | `202` | `ADD_JMPF_K` | `(a + b) <op> k` fused with `JMPF` |
 | `203` | `INDEX_INDEX_RR` | `t[a][b]`: `INDEX_RR; GETLOCAL b; INDEX` collapsed into one dispatch |
@@ -162,6 +162,8 @@ registers once at the loop exit rather than once per iteration.
   A closure's metadata and its upvalue cells share one pure-array table registered in the weak `closure_info` map: `[1]` prototype, `[2]` environment, `[3]` native-fenv flag, `[4]` fast flag, and upvalue `j` at `j + 4`. Creating a closure therefore allocates a single array instead of an array plus a hash table, which cut closure-creation cost by roughly a fifth without touching upvalue reads beyond a constant `+ 4` index offset.
 - **Shared Cell Record:**
   When a closure captures exactly one variable and that variable is the fresh cell created for it — the common `for i = 1, n do fs[i] = function() return i end end` shape — the cell and the record become the same table: the constructor writes `{ v = value, proto, env, false, true }` and stores that table in its own upvalue slot. This removes one allocation per closure and is what lifted the per-iteration capture benchmark above FiOne.
+- **Test Hook:**
+  `custom_loadstring` also returns a small `vm_api` table as its second value (`dofile` callers that keep one value are unaffected). `vm_api.prototype(fn)` exposes the compiled prototype of a guest closure so `tests/test_superinstructions.lua` can assert that a fusion actually produced an opcode; value checks alone cannot catch a rule that quietly stops matching.
 
 ### 5.1 Error reporting, guest `pcall`, and sandbox hygiene
 

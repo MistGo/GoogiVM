@@ -6394,6 +6394,21 @@ local function custom_loadstring(source, env, opts)
                     put(pc, FOP.INDEX_CMP_JMPF, td, kd, vd, 6)
                     co[pc + 4] = kind
                     co[pc + 5] = target
+                elseif not dead[pc] and pc + 20 <= n and
+                       co[pc] == FOP.INDEX_RR and
+                       not dead[pc + 12] and co[pc + 12] == FOP.JMPF_CMP_K and
+                       no_targets(pc, 6) then
+                    -- The constant comparison was already folded with its
+                    -- JMPF, so the indexed value is on the stack and the
+                    -- right operand is a constant.
+                    local td = co[pc + 1]
+                    local kd = co[pc + 2]
+                    local vd = -co[pc + 13]
+                    local kind = co[pc + 16]
+                    local target = co[pc + 14]
+                    put(pc, FOP.INDEX_CMP_JMPF, td, kd, vd, 6)
+                    co[pc + 4] = kind
+                    co[pc + 5] = target
                 end
             end
 
@@ -6894,6 +6909,64 @@ local function custom_loadstring(source, env, opts)
                             on1[1], on1[2], on1[3], on1[4],
                             on2[1], on2[2], on2[3], on2[4],
                         }
+                    end
+                end
+            end
+
+            -- A comparison fused with a value test (`and`/`or` inside a longer
+            -- chain) pushes its boolean, and the following TESTF/TESTT only
+            -- re-tests that same value. When the comparison is the only jump
+            -- into the test, jump past it instead and skip the push/pop. The
+            -- test stays in place for any fall-through path.
+            local function jump_into_count(T, self_pc)
+                local c = 0
+                for q = 1, n, 4 do
+                    if not dead[q] then
+                        local o = co[q]
+                        local t
+                        if o == JMP or o == JMPF or o == TESTF or o == TESTT or o == JMPNIL then
+                            t = co[q + 1]
+                        elseif o == FORPREP or o == FORLOOP then
+                            t = co[q + 2]
+                        elseif o == FOP.JMPF_CMP_RR or o == FOP.JMPF_CMP_RK then
+                            t = co[q + 3]
+                        elseif o == FOP.JMPF_CMP_K or o == FOP.JMPF_LOCAL or
+                               o == FOP.JMPNIL_LOCAL or o == FOP.JMPNNIL_LOCAL then
+                            t = co[q + 2]
+                        elseif o == FOP.JMPF_MOD_EQ_K or o == FOP.JMPF_MOD_RR_EQ_K then
+                            t = co[q + 14]
+                        elseif o == FOP.INDEX_CMP_JMPF or o == FOP.ADD_JMPF_K then
+                            t = co[q + 5]
+                        elseif o >= FOP.JMPT_CMP_RR_LT and o <= FOP.JMPT_CMP_RK_NE then
+                            t = co[q + 3]
+                        elseif o == FOP.TFOR_2 then
+                            t = co[q + 53]
+                        elseif o == FOP.TFOR_1 then
+                            t = co[q + 45]
+                        end
+                        if t == T and q ~= self_pc then c = c + 1 end
+                    end
+                end
+                return c
+            end
+
+            for pc = 1, n, 4 do
+                if not dead[pc] then
+                    local op = co[pc]
+                    local t = co[pc + 3]
+                    if t and t >= 1 and t <= n then
+                        if op == FOP.TESTF_CMP_RR or op == FOP.TESTF_CMP_RK then
+                            if co[t] == TESTT and jump_into_count(t, pc) == 0 then
+                                co[pc] = (op == FOP.TESTF_CMP_RR) and FOP.JMPF_CMP_RR or FOP.JMPF_CMP_RK
+                                co[pc + 3] = t + 4
+                            end
+                        elseif op == FOP.TESTT_CMP_RR or op == FOP.TESTT_CMP_RK then
+                            if co[t] == TESTF and jump_into_count(t, pc) == 0 then
+                                co[pc] = (op == FOP.TESTT_CMP_RR) and FOP.JMPF_CMP_RR or FOP.JMPF_CMP_RK
+                                co[pc + 3] = t + 4
+                                co[pc + 4] = -co[pc + 4]
+                            end
+                        end
                     end
                 end
             end
@@ -8722,9 +8795,17 @@ local function guest_traceback(msg, level)
     return msg .. body
 end
 
+-- Test/tooling hook: the compiled prototype behind a guest closure. Used by the
+-- opcode-coverage tests so a fusion that stops matching cannot pass silently.
+local function guest_prototype(fn)
+    local info = closure_info[fn]
+    return info and info[1] or nil
+end
+
 local vm_api = {
     current_env = current_env,
     guest_info = guest_info,
+    prototype = guest_prototype,
     dump = guest_dump,
     undump = guest_undump,
     getupvalue = guest_getupvalue,
