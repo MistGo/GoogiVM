@@ -51,8 +51,11 @@ The test harness may use `loadstring`/`load`, `os.clock`, `print`, and `dofile`.
 
 | Path | Role |
 |---|---|
-| `custom_loadstring_full.lua` | Compiler + VM |
-| `run_all_tests.lua` | Test runner |
+| `custom_loadstring_full.lua` | **Generated** single-file bundle: compiler + VM. This is what ships and what tests load |
+| `src/` | Source parts (`manifest.txt` fixes the order); edit here, then rebuild |
+| `tools/build.lua` | Concatenates `src/` into the bundle; `--check` verifies it is up to date |
+| `tools/split.lua` | One-off splitter that produced `src/` (kept for reference) |
+| `run_all_tests.lua` | Test runner; `tests/test_bundle.lua` fails if the bundle is stale |
 | `tests/helpers.lua` | Shared test harness |
 | `tests/test_*.lua` | Test modules; `test_limits.lua` covers budgets and native-fenv rejection |
 | `benchmarks/corpus/` | General-purpose workload suite (the primary optimisation target) |
@@ -62,6 +65,24 @@ The test harness may use `loadstring`/`load`, `os.clock`, `print`, and `dofile`.
 | `REGISTER_CODEGEN.md` | Design note for the planned register-based emitter |
 | `LICENSE` | MIT |
 
+### Source parts
+
+| Part | What |
+|---|---|
+| `00_header`, `10_prelude` | Header comment, host bindings, pools, limits |
+| `20_opcodes` | The `FOP` opcode table |
+| `30_compare` | Ordering/equality helpers |
+| `40_errors` | Sandbox messages, tracebacks, error formatting |
+| `50_calls` | Protected calls, closure creation, env helpers |
+| `60_vm` | `run_closure`: prologue, dispatch tree, epilogue (largest part) |
+| `70_compile`, `71_lexer`, `72_advance` | Compiler entry, tokenizer, token helpers |
+| `73_emit` | Instruction emitter, registers, scopes, `compact_nops` |
+| `74_optimizer` | `optimize_code` peephole passes (second largest) |
+| `75_expr`, `76_targets`, `77_stmt` | Expression, assignment-target and statement compilers |
+| `80_vmapi` | `vm_api` (`prototype`, `info`, `traceback`, …) |
+
+Parts are concatenated with no separators, so `luajit tools/build.lua` reproduces the bundle byte for byte. `60_vm` and `74_optimizer` are single large functions: they were cut at statement boundaries, so each part is a fragment of one function body, not a standalone module.
+
 ## Commands
 
 From the repository root:
@@ -69,6 +90,8 @@ From the repository root:
 ```bash
 luajit run_all_tests.lua
 lua run_all_tests.lua
+luajit tools/build.lua            # rebuild the bundle after editing src/
+luajit tools/build.lua --check    # verify the bundle is current
 luajit -joff benchmarks/corpus/runner.lua luajit-jit-off
 ```
 

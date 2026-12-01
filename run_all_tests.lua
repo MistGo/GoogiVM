@@ -10,6 +10,7 @@ local H = dofile("tests/helpers.lua")
 local custom_loadstring = dofile("custom_loadstring_full.lua")
 
 local modules = {
+    "test_bundle",
     "test_lexer",
     "test_syntax",
     "test_expressions",
