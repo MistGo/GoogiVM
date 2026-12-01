@@ -200,8 +200,8 @@ protected calls, `table.sort`, allocation churn and sparse tables — with no
 numeric kernels. Every program is deterministic and its result is compared
 against the native host.
 
-Baseline on LuaJIT 2.1: geometric mean **14.2x** native with the JIT off and
-**8.7x** with it on. A change that only moves the numeric suites but not this
+Baseline on LuaJIT 2.1: geometric mean **12.2x** native with the JIT off and
+**7.2x** with it on. A change that only moves the numeric suites but not this
 one is treated as benchmark-specific.
 
 Reproduce:
