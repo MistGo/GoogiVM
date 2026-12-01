@@ -70,6 +70,8 @@ return function(t)
             { 245, "FORLOOP_ADD_CELL", "local sp=2 local function g() return sp end local s=0 for i=1,3 do s=s+sp end return s,g()" },
             { 246, "ASSIGN_UV", "local sp=2 local function g() local s=1 s=s+sp return s end return g()" },
             { 247, "FORLOOP_ADD_UV", "local sp=2 local function g() local s=0 for i=1,3 do s=s+sp end return s end return g()" },
+            { 98, "JMPF_CMP_FIELDS", "local a={score=1} local b={score=2} if a.score ~= b.score then return 1 end return 0" },
+            { 99, "CMP_FIELDS", "local a={id=1} local b={id=2} return a.id < b.id" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -1444,5 +1446,73 @@ local function join(n)
     return s
 end
 return join(5), sep
+]])
+
+    -- Comparing one field of two records reads the left field before the
+    -- right one, keeps `__index` order, and reports metatable errors.
+    t:compare([[
+local log = {}
+local function side(tag, t)
+    return setmetatable(t, {
+        __index = function(_, k) log[#log + 1] = tag .. k; return t[k] end,
+    })
+end
+local a = side("a", { score = 1, name = "x" })
+local b = side("b", { score = 2, name = "y" })
+local out = {}
+if a.score ~= b.score then out[#out + 1] = "ne" end
+if a.score < b.score then out[#out + 1] = "lt" end
+if a.name == b.name then out[#out + 1] = "same" end
+out[#out + 1] = tostring(a.score <= b.score)
+out[#out + 1] = tostring(b.score >= a.score)
+return table.concat(out, ","), table.concat(log, ",")
+]])
+
+    -- Field values may be strings, nil or tables; ordering uses the same
+    -- comparisons as any other expression.
+    t:compare([[
+local a = { k = "abc", n = nil, t = {} }
+local b = { k = "abd", n = 0, t = a.t }
+local r = {}
+r[#r + 1] = tostring(a.k < b.k)
+r[#r + 1] = tostring(a.n == b.n)
+r[#r + 1] = tostring(a.t == b.t)
+r[#r + 1] = tostring(a.k ~= b.k)
+return table.concat(r, ",")
+]])
+
+    -- `__lt` on field values is invoked once per comparison, in order.
+    t:compare([[
+local calls = 0
+local mt = { __lt = function(x, y) calls = calls + 1; return x.v < y.v end }
+local a = { p = setmetatable({ v = 1 }, mt) }
+local b = { p = setmetatable({ v = 2 }, mt) }
+local lt = a.p < b.p
+local ge = b.p <= a.p
+return tostring(lt), tostring(ge), calls
+]])
+
+    -- Indexing a field of a non-table must still raise, not crash.
+    t:compare([[
+local ok, err = pcall(function()
+    local a = nil
+    local b = {}
+    return a.score == b.score
+end)
+return tostring(ok), type(err)
+]])
+
+    -- Sorting records by two fields exercises the branch and value forms
+    -- together, including equal keys.
+    t:compare([[
+local rows = {}
+for i = 1, 60 do rows[i] = { k = i % 4, id = i } end
+table.sort(rows, function(a, b)
+    if a.k ~= b.k then return a.k < b.k end
+    return a.id < b.id
+end)
+local out = {}
+for i = 1, #rows do out[i] = rows[i].k .. ":" .. rows[i].id end
+return table.concat(out, " ")
 ]])
 end

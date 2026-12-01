@@ -320,6 +320,12 @@ local FOP = {
     -- (`GETLOCAL`/`GETUPVAL`/`GETGLOBAL` + `MARK`), and the float-loop update
     -- `dest = src * k1 + k2` from `MUL_RK` + `PUSH_OP_KS` + `SETLOCAL`.
     PUSH_CALL_FN = 96, ASSIGN_MUL_ADD_K = 97,
+    -- `t1[k1] <cmp> t2[k2]`: comparing one field of two records is the shape of
+    -- every record comparator (`if a.score ~= b.score then ...`). The branch
+    -- form replaces GETLOCAL/FIELD/GETLOCAL/FIELD/cmp/JMPF (six dispatches)
+    -- with one; the value form replaces the first five. Both reuse retired
+    -- slots so the dispatch tree keeps its shape.
+    JMPF_CMP_FIELDS = 98, CMP_FIELDS = 99,
 
 }
 
@@ -958,9 +964,9 @@ end
 
 run_closure = function(fn, trace, ...)
     -- Pool the per-VM tables even when the caller supplies a trace table.
-    -- A protected call (`pcall(guest)`) re-enters here with a trace table of
-    -- its own, and the old `trace == nil` test made every such call allocate a
-    -- fresh stack/frame set: error_paths ran 16% faster once that was gone.
+    -- A protected call (`pcall(guest)`) re-enters here with its own trace, and
+    -- the old `trace == nil` test made every such call allocate a fresh
+    -- stack/frame set: error_paths ran 16% faster once that was gone.
     local pooled = true
     if trace == nil then
         trace = pool_get(pool_trace)
@@ -1434,6 +1440,42 @@ run_closure = function(fn, trace, ...)
                                         S[base + C[pc + 1] - 1] =
                                             S[src] * K[C[pc + 3]] + K[C[pc + 4]]
                                         pc = pc + 24
+                                    elseif op == 98 then
+                                        -- `t1[k1] <cmp> t2[k2]`, branch form.
+                                        local a = S[base + C[pc + 1] - 1]
+                                        local b = S[base + C[pc + 4] - 1]
+                                        local va = a[K[C[pc + 2]]]
+                                        local vb = b[K[C[pc + 5]]]
+                                        local cop = C[pc + 6]
+                                        local v
+                                        if cop == 25 then if type(va) == "number" and type(vb) == "number" then v = va < vb else v = compare_op(25, va, vb) end
+                                        elseif cop == 26 then if type(va) == "number" and type(vb) == "number" then v = va <= vb else v = compare_op(26, va, vb) end
+                                        elseif cop == 27 then if type(va) == "number" and type(vb) == "number" then v = va > vb else v = compare_op(27, va, vb) end
+                                        elseif cop == 28 then if type(va) == "number" and type(vb) == "number" then v = va >= vb else v = compare_op(28, va, vb) end
+                                        elseif cop == 23 then v = va == vb
+                                        else v = va ~= vb end
+                                        if not v then
+                                            pc = C[pc + 3]
+                                        else
+                                            pc = pc + 24
+                                        end
+                                    elseif op == 99 then
+                                        -- `t1[k1] <cmp> t2[k2]`, value form.
+                                        local a = S[base + C[pc + 1] - 1]
+                                        local b = S[base + C[pc + 4] - 1]
+                                        local va = a[K[C[pc + 2]]]
+                                        local vb = b[K[C[pc + 5]]]
+                                        local cop = C[pc + 6]
+                                        local v
+                                        if cop == 25 then if type(va) == "number" and type(vb) == "number" then v = va < vb else v = compare_op(25, va, vb) end
+                                        elseif cop == 26 then if type(va) == "number" and type(vb) == "number" then v = va <= vb else v = compare_op(26, va, vb) end
+                                        elseif cop == 27 then if type(va) == "number" and type(vb) == "number" then v = va > vb else v = compare_op(27, va, vb) end
+                                        elseif cop == 28 then if type(va) == "number" and type(vb) == "number" then v = va >= vb else v = compare_op(28, va, vb) end
+                                        elseif cop == 23 then v = va == vb
+                                        else v = va ~= vb end
+                                        top = top + 1
+                                        S[top] = v
+                                        pc = pc + 20
                                     else
                                         error("bad fused bytecode", 0)
                                     end
@@ -6288,6 +6330,41 @@ local function custom_loadstring(source, env, opts)
                         co[pos + 3] = 0
                         return pos + 48
                     end
+                end
+
+                -- `t1[k1] <cmp> t2[k2]` immediately followed by JMPF. Record
+                -- comparators test fields of two objects, which cost four
+                -- dispatches per term (GETLOCAL/FIELD twice, cmp, JMPF).
+                if pos + 20 <= n and co[pos] == GETLOCAL and co[pos + 4] == FIELD and
+                   co[pos + 8] == GETLOCAL and co[pos + 12] == FIELD and
+                   co[pos + 16] >= EQ and co[pos + 16] <= GE and
+                   co[pos + 20] == JMPF and can_tail(pos, 6) then
+                    if owner and owner.indexnames then
+                        owner.indexnames[pos] = owner.indexnames[pos + 4]
+                        owner.indexwhat[pos] = owner.indexwhat[pos + 4]
+                    end
+                    put(pos, FOP.JMPF_CMP_FIELDS, co[pos + 1], co[pos + 5],
+                        co[pos + 21], 6)
+                    co[pos + 4] = co[pos + 9]
+                    co[pos + 5] = co[pos + 13]
+                    co[pos + 6] = co[pos + 16]
+                    return pos + 24
+                end
+
+                -- The same field pair as a value (`return a.id < b.id`).
+                if pos + 16 <= n and co[pos] == GETLOCAL and co[pos + 4] == FIELD and
+                   co[pos + 8] == GETLOCAL and co[pos + 12] == FIELD and
+                   co[pos + 16] >= EQ and co[pos + 16] <= GE and
+                   can(pos, 5) then
+                    if owner and owner.indexnames then
+                        owner.indexnames[pos] = owner.indexnames[pos + 4]
+                        owner.indexwhat[pos] = owner.indexwhat[pos + 4]
+                    end
+                    put(pos, FOP.CMP_FIELDS, co[pos + 1], co[pos + 5], 0, 5)
+                    co[pos + 4] = co[pos + 9]
+                    co[pos + 5] = co[pos + 13]
+                    co[pos + 6] = co[pos + 16]
+                    return pos + 20
                 end
 
                 -- local/local and local/constant comparison directly followed by JMPF
