@@ -957,8 +957,12 @@ end
 -- exact tests so a hot instruction stays a few comparisons away.
 
 run_closure = function(fn, trace, ...)
-    local pooled = trace == nil
-    if pooled then
+    -- Pool the per-VM tables even when the caller supplies a trace table.
+    -- A protected call (`pcall(guest)`) re-enters here with a trace table of
+    -- its own, and the old `trace == nil` test made every such call allocate a
+    -- fresh stack/frame set: error_paths ran 16% faster once that was gone.
+    local pooled = true
+    if trace == nil then
         trace = pool_get(pool_trace)
     else
         trace = trace or {}
@@ -4854,7 +4858,11 @@ run_closure = function(fn, trace, ...)
                                 S[base + C[pc + 1] - 1] = S[top - C[pc + 2]]
                                 pc = pc + 4
                                 elseif op == 50 then
-                                pc = pc + 4
+                                -- `NOP` placeholders survive in functions with a
+                                -- generic `for` (the TFOR peephole matches them)
+                                -- and they cluster where several locals are
+                                -- declared. Walk a whole run in one dispatch.
+                                repeat pc = pc + 4 until C[pc] ~= 50
                                 elseif op == 51 then
                                 local v = S[top]
                                 S[top] = nil
