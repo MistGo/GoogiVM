@@ -74,6 +74,8 @@ return function(t)
             { 99, "CMP_FIELDS", "local a={id=1} local b={id=2} return a.id < b.id" },
             { 100, "INDEX_ADD_OR_K", "local t={} for i=1,3 do t[i]=(t[i] or 0)+1 end return t" },
             { 101, "INDEX_OR_K", "local t={} local s=0 for i=1,3 do t[i]=(t[i] or 0)+i end return t" },
+            { 104, "METHOD_PREP", "local t={m=function(self,x) return x end} local s=1 local r=t:m(s) return r" },
+            { 105, "CALL_INDEX_PREP", "local t={f=function(x) return x end} local k='f' local s=1 local r=t[k](s) return r" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -1561,5 +1563,56 @@ return t[0], t[1], t[2], total
 local ok1 = pcall(function() local t = nil; t.k = (t.k or 0) + 1 end)
 local ok2 = pcall(function() local t = { k = "s" }; t.k = (t.k or 0) + 1 end)
 return tostring(ok1), tostring(ok2)
+]])
+
+    -- Method calls: the lookup happens before the arguments are evaluated,
+    -- and a missing method fails where the call is.
+    t:compare([[
+local log = {}
+local t = setmetatable({}, {
+    __index = function(_, k)
+        log[#log + 1] = "look" .. k
+        return function(self, x) log[#log + 1] = "call" .. tostring(x); return x end
+    end,
+})
+local function arg() log[#log + 1] = "arg"; return 9 end
+local a = t:go(arg())
+local b = t:go(arg())
+return a, b, table.concat(log, ",")
+]])
+
+    t:compare([[
+local ok, err = pcall(function()
+    local t = {}
+    return t:missing()
+end)
+return tostring(ok), type(err)
+]])
+
+    -- Table dispatch: computed and constant keys, computed arguments, and a
+    -- method call in tail position with several results.
+    t:compare([[
+local t = {
+    add = function(a, b) return a + b, a - b end,
+    id = function(x) return x end,
+}
+local k = "add"
+local function tail(x)
+    return t[k](x, 3)
+end
+local s, d = tail(10)
+local i = t["id"](5)
+return s, d, i
+]])
+
+    -- The receiver is evaluated once and passed as `self`, not as an argument.
+    t:compare([[
+local calls = 0
+local t = {}
+t.m = function(self, a, b)
+    calls = calls + 1
+    return tostring(self == t), a + b
+end
+return t:m(1, 2), calls
 ]])
 end

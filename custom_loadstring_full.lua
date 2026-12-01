@@ -83,6 +83,9 @@ local pool_ctx = {}
 local function new_ctx()
     return { __S = {}, __frames = {}, __free = {}, __cur = {} }
 end
+-- Trace tables for protected calls: `pcall(guest)` used to allocate one per
+-- call, which is pure GC pressure in a loop.
+local pool_tr = {}
 local function pool_put(pool, t)
     if #pool < 32 then pool[#pool + 1] = t end
 end
@@ -337,6 +340,10 @@ local FOP = {
     -- one dispatch; the store target is re-read from the staged registers
     -- exactly as the tail of the original sequence would.
     INDEX_ADD_OR_K = 100, INDEX_OR_K = 101,
+    -- `a:m(...)` and `t[k](...)`: the callee lookup plus the call register in
+    -- one dispatch. The argument list and CALLD stay as they are, so this
+    -- covers computed arguments, multiple returns and tail calls alike.
+    METHOD_PREP = 104, CALL_INDEX_PREP = 105,
 
 }
 
@@ -780,7 +787,18 @@ local function protected_call(is_xpcall, target, handler, tr, outer_trace,
     if not is_xpcall then
         if target_info then
             local prev_active = active_trace
-            rs = pack(pcall(run_closure, target, tr, unpack(S, fpos + 2, top)))
+            local na = top - (fpos + 2) + 1
+            if na == 0 then
+                rs = pack(pcall(run_closure, target, tr))
+            elseif na == 1 then
+                rs = pack(pcall(run_closure, target, tr, S[fpos + 2]))
+            elseif na == 2 then
+                rs = pack(pcall(run_closure, target, tr,
+                              S[fpos + 2], S[fpos + 3]))
+            else
+                rs = pack(pcall(run_closure, target, tr,
+                                unpack(S, fpos + 2, top)))
+            end
             active_trace = prev_active
         else
             last_native_fn = target
@@ -1549,6 +1567,27 @@ run_closure = function(fn, trace, ...)
                                         else
                                             pc = pc + 4
                                         end
+                                    elseif op == 104 then
+                                        -- `a:m(...)`: push the method and the
+                                        -- receiver, then record the call slot.
+                                        local t = S[base + C[pc + 1] - 1]
+                                        top = top + 1
+                                        S[top] = t[K[C[pc + 2]]]
+                                        top = top + 1
+                                        S[top] = t
+                                        S[base + C[pc + 3] - 1] = top - 1
+                                        pc = pc + 12
+                                    elseif op == 105 then
+                                        -- `t[k](...)`: push t[k] and record the
+                                        -- call slot. B is +reg or -constant.
+                                        local t = S[base + C[pc + 1] - 1]
+                                        local kd = C[pc + 2]
+                                        local k = (kd > 0) and S[base + kd - 1]
+                                                     or K[-kd]
+                                        top = top + 1
+                                        S[top] = t[k]
+                                        S[base + C[pc + 3] - 1] = top
+                                        pc = pc + 16
                                     else
                                         error("bad fused bytecode", 0)
                                     end
@@ -4584,9 +4623,19 @@ run_closure = function(fn, trace, ...)
                                     -- target is interpreted or a native function that calls
                                     -- back into interpreted callbacks (sort/gsub comparators).
                                     local target = S[fpos + 1]
-                                    local tr = {}
+                                    local n_tr = #pool_tr
+                                    local tr
+                                    if n_tr > 0 then
+                                        tr = pool_tr[n_tr]
+                                        pool_tr[n_tr] = nil
+                                    else
+                                        tr = {}
+                                    end
                                     local rs = protected_call(sp == 5, target,
                                         S[fpos + 2], tr, active_trace, S, fpos, top, e, frames, fi)
+                                    if #pool_tr < 8 then
+                                        pool_tr[#pool_tr + 1] = tr
+                                    end
                                     if rs.new_e then
                                         e = rs.new_e
                                     end
@@ -4744,6 +4793,9 @@ run_closure = function(fn, trace, ...)
                                 if top == 0 then
                                     return
                                 end
+                                if top == 1 then return S[1] end
+                                if top == 2 then return S[1], S[2] end
+                                if top == 3 then return S[1], S[2], S[3] end
                                 return unpack(S, 1, top)
                             end
                             if free_frame_count < 64 then
@@ -6672,6 +6724,38 @@ local function custom_loadstring(source, env, opts)
                    can(pos, 2) then
                     put(pos, FOP.JMPNIL_LOCAL, co[pos + 1], co[pos + 5], 0, 2)
                     return pos + 8
+                end
+
+                -- `a:m(...)`: the method lookup and the call register in one
+                -- dispatch. Argument-agnostic, so it also covers computed
+                -- arguments and tail calls.
+                if pos + 8 <= n and co[pos] == GETLOCAL and co[pos + 4] == SELF and
+                   co[pos + 6] == 0 and co[pos + 7] == 0 and
+                   co[pos + 8] == MARK and co[pos + 10] == 1 and
+                   can(pos, 3) then
+                    if owner and owner.indexnames then
+                        owner.indexnames[pos] = owner.indexnames[pos + 4]
+                        owner.indexwhat[pos] = owner.indexwhat[pos + 4]
+                    end
+                    put(pos, FOP.METHOD_PREP, co[pos + 1], co[pos + 5],
+                        co[pos + 9], 3)
+                    return pos + 12
+                end
+
+                -- `t[k](...)`: the same fold for a table dispatch.
+                if pos + 12 <= n and co[pos] == GETLOCAL and
+                   (co[pos + 4] == GETLOCAL or co[pos + 4] == LOADK) and
+                   co[pos + 8] == INDEX and co[pos + 12] == MARK and
+                   co[pos + 14] == 0 and can(pos, 4) then
+                    local ad = (co[pos + 4] == GETLOCAL) and co[pos + 5]
+                               or -co[pos + 5]
+                    if owner and owner.indexnames then
+                        owner.indexnames[pos] = owner.indexnames[pos + 8]
+                        owner.indexwhat[pos] = owner.indexwhat[pos + 8]
+                    end
+                    put(pos, FOP.CALL_INDEX_PREP, co[pos + 1], ad,
+                        co[pos + 13], 4)
+                    return pos + 16
                 end
 
                 -- table[key]
