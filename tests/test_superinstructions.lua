@@ -78,6 +78,7 @@ return function(t)
             { 105, "CALL_INDEX_PREP", "local t={f=function(x) return x end} local k='f' local s=1 local r=t[k](s) return r" },
             { 106, "FIELD_ASSIGN_SELF", "local o={f=1} local function m(self,x) self.f = self.f + x end m(o,2) return o.f" },
             { 107, "ASSIGN_UV_K", "local n=0 local function f() n = n + 1 return n end f() return n" },
+            { 108, "JMPF_CMP_FIELD_R", "local t={n=3} local x=2 if t.n >= x then return 1 end return 0" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -1672,5 +1673,37 @@ local function run()
     return x
 end
 return run(), x
+]])
+
+    -- Field-vs-value conditions, all six comparisons and a constant operand.
+    t:compare([[
+local out = {}
+local function check(t, v)
+    if t.n >= v then out[#out + 1] = "ge" end
+    if t.n < v then out[#out + 1] = "lt" end
+    if t.n == v then out[#out + 1] = "eq" end
+    if t.n ~= v then out[#out + 1] = "ne" end
+    if t.n >= 2 then out[#out + 1] = "ge2" end
+    if t.n <= 2 then out[#out + 1] = "le2" end
+    if t.missing == nil then out[#out + 1] = "nil" end
+end
+check({ n = 2 }, 2)
+check({ n = 5 }, 3)
+return table.concat(out, ",")
+]])
+
+    -- The field read still goes through __index and can fail.
+    t:compare([[
+local log = {}
+local t = setmetatable({}, {
+    __index = function(_, k) log[#log + 1] = k; return 7 end,
+})
+local a = false
+if t.value > 3 then a = true end
+local ok = pcall(function()
+    local bad = nil
+    return bad.n > 1
+end)
+return tostring(a), tostring(ok), table.concat(log, ",")
 ]])
 end

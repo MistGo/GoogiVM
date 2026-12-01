@@ -349,6 +349,9 @@ local FOP = {
     FIELD_ASSIGN_SELF = 106,
     -- `u = u <op> k` for an upvalue: GETUPVAL + PUSH_OP_KS + SETUPVAL.
     ASSIGN_UV_K = 107,
+    -- `t[k] <cmp> r` as one branch: the field-vs-value condition
+    -- (`if self.balance >= x then`). Operand is +register or -constant.
+    JMPF_CMP_FIELD_R = 108,
 
 }
 
@@ -1625,6 +1628,26 @@ run_closure = function(fn, trace, ...)
                                         else v = v .. K[C[pc + 2]] end
                                         u.v = v
                                         pc = pc + 16
+                                    elseif op == 108 then
+                                        -- `t[k] <cmp> r`, branch form
+                                        local t = S[base + C[pc + 1] - 1]
+                                        local a = t[K[C[pc + 2]]]
+                                        local od = C[pc + 4]
+                                        local b = (od > 0) and S[base + od - 1]
+                                                    or K[-od]
+                                        local cop = C[pc + 5]
+                                        local v
+                                        if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
+                                        elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
+                                        elseif cop == 27 then if type(a) == "number" and type(b) == "number" then v = a > b else v = compare_op(27, a, b) end
+                                        elseif cop == 28 then if type(a) == "number" and type(b) == "number" then v = a >= b else v = compare_op(28, a, b) end
+                                        elseif cop == 23 then v = a == b
+                                        else v = a ~= b end
+                                        if not v then
+                                            pc = C[pc + 3]
+                                        else
+                                            pc = pc + 20
+                                        end
                                     else
                                         error("bad fused bytecode", 0)
                                     end
@@ -8335,6 +8358,25 @@ local function custom_loadstring(source, env, opts)
                             co[pc + 1], co[pc + 9], co[pc + 10], 3)
                         co[pc + 4] = 12
                     end
+                end
+            end
+
+            -- `t[k] <cmp> r` immediately followed by JMPF: the field-vs-value
+            -- condition of a guard (`if self.balance >= x then`).
+            for pc = 1, n, 4 do
+                if not dead[pc] and co[pc] == FOP.FIELD_R and pc + 16 <= n and
+                   not dead[pc + 8] and
+                   (co[pc + 8] == GETLOCAL or co[pc + 8] == LOADK) and
+                   not dead[pc + 12] and co[pc + 12] >= EQ and
+                   co[pc + 12] <= GE and
+                   not dead[pc + 16] and co[pc + 16] == JMPF and
+                   no_targets(pc, 5) then
+                    local od = (co[pc + 8] == GETLOCAL) and co[pc + 9]
+                               or -co[pc + 9]
+                    put(pc, FOP.JMPF_CMP_FIELD_R, co[pc + 1], co[pc + 2],
+                        co[pc + 17], 5)
+                    co[pc + 4] = od
+                    co[pc + 5] = co[pc + 12]
                 end
             end
 

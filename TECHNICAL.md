@@ -86,6 +86,7 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `104–105` | `METHOD_PREP`, `CALL_INDEX_PREP` | `a:m(...)` and `t[k](...)`: the callee lookup plus the call register in one dispatch. The argument list and `CALLD` stay as they are, so computed arguments, multiple returns and tail calls are covered |
 | `106` | `FIELD_ASSIGN_SELF` | `self.f = self.f <op> x`: the staging copy, the field read, the operator and the field write in one dispatch; the operand may be a register or a constant |
 | `107` | `ASSIGN_UV_K` | `u = u <op> k` for an upvalue (a closure counter or accumulator): `GETUPVAL` + `PUSH_OP_KS` + `SETUPVAL` in one dispatch |
+| `108` | `JMPF_CMP_FIELD_R` | `t[k] <cmp> r` as one branch (`if self.balance >= x then`); the operand is a register or a constant |
 | `102–103` | `JMPF_LOCAL`, `JMPNIL_LOCAL` | Zero-stack local tests |
 | `110–119`, `142`, `145–146` | `FORLOOP_MOV`, `FORLOOP_CELL`, `FORLOOP_ADD_RR`/`RK`/`INDEX`, `FORLOOP_SETINDEX_RR`/`RK`, `FORLOOP_SUB_RR`/`RK`, `JMPF_MOD_EQ_K`, `JMPF_MOD_RR_EQ_K`, `FORLOOP_MOD_RR_EQ_K`, `FORLOOP_NEWTABLE_SETINDEX_R` | Numeric `for` step fused with loop-variable copy and the first loop-body statement/branch, plus `x % d == k` branches. The body advance lives in the body's dead slot, so `t[i] = { field = v }` can carry the trailing `CLEARREG` (44 numbers) or not (40) |
 | `132–133` | `TFOR_2`, `TFOR_1` | Full generic `for` header fused into 1 dispatch; runs `ipairs` and `pairs`/`next` directly in-VM without per-iteration function call overhead |
