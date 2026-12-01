@@ -5344,6 +5344,11 @@ local function custom_loadstring(source, env, opts)
                 elseif e == "\n" or e == "\r" then
                     parts[#parts + 1] = "\n"
                     p = f + 1 + newline_len(f + 1)
+                elseif e == "z" then
+                    -- Lua 5.2 / LuaJIT: `\z` skips the following run of
+                    -- whitespace, including newlines.
+                    local _, stop = str_find(source, "^[ \t\r\n\v\f]*", f + 2)
+                    p = stop + 1
                 elseif e >= "0" and e <= "9" then
                     local ds = str_match(source, "^%d%d?%d?", f + 1)
                     local n = tonumber(ds)
@@ -5390,6 +5395,34 @@ local function custom_loadstring(source, env, opts)
             tv = s
         end
 
+        -- Fallback for hosts whose `tonumber` does not read hex floats.
+        local function hex_float(s)
+            local body = str_sub(s, 3)
+            local mp, ep = str_find(body, "[pP]")
+            local mant, exp = body, 0
+            if mp then
+                mant = str_sub(body, 1, mp - 1)
+                exp = tonumber(str_sub(body, ep + 1)) or 0
+            end
+            local dot = str_find(mant, ".", 1, true)
+            local int, frac = mant, ""
+            if dot then
+                int = str_sub(mant, 1, dot - 1)
+                frac = str_sub(mant, dot + 1)
+                if str_find(frac, ".", 1, true) then return nil end
+            end
+            if int == "" and frac == "" then return nil end
+            if int == "" then int = "0" end
+            local v = tonumber(int, 16)
+            if v == nil then return nil end
+            if frac ~= "" then
+                local fv = tonumber(frac, 16)
+                if fv == nil then return nil end
+                v = v + fv / 16 ^ #frac
+            end
+            return v * 2 ^ exp
+        end
+
         local function read_number()
             local p = pos
             local c = str_sub(source, p, p)
@@ -5398,15 +5431,33 @@ local function custom_loadstring(source, env, opts)
             if c == "0" then
                 local c2 = str_sub(source, p + 1, p + 1)
                 if c2 == "x" or c2 == "X" then
-                    q = str_find(source, "[^%x]", p + 2) or (len + 1)
+                    q = str_find(source, "[^%x%.]", p + 2) or (len + 1)
                     if str_sub(source, q, q) == "." and
                        str_sub(source, q + 1, q + 1) == "." then
                         tp = p
                         tv = str_sub(source, p, q + 1)
                         fail("malformed number")
                     end
+                    -- LuaJIT accepts hexadecimal floats: `0x1p4`,
+                    -- `0x1.8p-1`, `0x.8`.
+                    local ec = str_sub(source, q, q)
+                    if ec == "p" or ec == "P" then
+                        local ep = q + 1
+                        local sign = str_sub(source, ep, ep)
+                        if sign == "+" or sign == "-" then ep = ep + 1 end
+                        local digits = str_match(source, "^%d+", ep)
+                        if not digits then
+                            tp = p
+                            tv = str_sub(source, p, ep)
+                            fail("malformed number")
+                        end
+                        q = ep + #digits
+                    end
                     local s = str_sub(source, p, q - 1)
-                    local n = tonumber(str_sub(s, 3), 16)
+                    local n = tonumber(s)
+                    if n == nil then
+                        n = hex_float(s)
+                    end
                     if not n then
                         tp = p
                         tv = s
