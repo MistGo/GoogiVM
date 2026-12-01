@@ -52,8 +52,9 @@ Lua 5.1 Source
 
 ### Key Features
 
-- **Complete Lua 5.1 Language Support:**
-  - Control flow: `if`/`elseif`/`else`, `while`, `repeat`/`until`, numeric `for`, generic `for`, `break`, `do`/`end`, `return`.
+- **Complete Lua 5.1 Language Support (plus the LuaJIT dialect extensions):**
+  - Control flow: `if`/`elseif`/`else`, `while`, `repeat`/`until`, numeric `for`, generic `for`, `break`, `do`/`end`, `return`, and `goto`/`::label::` (including the `::continue::` idiom).
+  - Literals match LuaJIT: hexadecimal floats (`0x1p4`, `0x1.8p-1`) and the `\z` escape that skips following whitespace.
   - Functions & closures: lexical scoping, mutable upvalues (heap-cell backpatching), varargs (`...`), method syntax (`obj:method()`), and **frame-reusing tail calls (`return f(...)`)**.
   - Tables & metamethods: array/hash/nested constructors, multi-return tail expansion (`{a, f()}`), and full host metamethod support (`__index`, `__newindex`, `__add`..`__pow`, `__eq`, `__lt`, `__le`, `__concat`, `__unm`, `__call`, `__len`).
   - Environments: isolated per-chunk `env`, plus sandboxed `getfenv`/`setfenv` support for interpreted closures.

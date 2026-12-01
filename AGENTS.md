@@ -34,9 +34,9 @@ Guest source is Lua 5.1 plus the extensions this LuaJIT build accepts. Verified 
 
 | Feature | LuaJIT | GoogiVM now |
 |---|---|---|
-| `goto` / `::label::` | accepted | **not implemented** |
-| `\z` string escape | accepted | **not implemented** |
-| hex float literal (`0x1p4`) | accepted | **not implemented** |
+| `goto` / `::label::` | accepted | supported (`::continue::` idiom, forward and backward jumps) |
+| `\z` string escape | accepted | supported |
+| hex float literal (`0x1p4`) | accepted | supported |
 | hex integer literal (`0x10`) | accepted | supported |
 
 Not adopted, because this LuaJIT rejects or does not implement them: `//`, bitwise `& | ~ << >>`, `<const>`/`<close>` attributes, `_ENV`, `__len` on tables, `table.pack`/`table.unpack`, `math.type`, `utf8`.

@@ -56,7 +56,8 @@
                (c == "~" and c2 == "=") or
                (c == "<" and c2 == "=") or
                (c == ">" and c2 == "=") or
-               (c == "." and c2 == ".") then
+               (c == "." and c2 == ".") or
+               (c == ":" and c2 == ":") then
                 tk = c .. c2
                 tv = tk
                 pos = pos + 2

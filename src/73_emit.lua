@@ -18,6 +18,7 @@
                 nextreg = 0, maxreg = 0,
                 isvararg = isvararg, numparams = numparams,
                 loop_depth = 0, loop_breaks = {},
+                blocks = {},
                 has_inline = false,
                 has_tfor = false,
                 inline_sites = {},
@@ -49,6 +50,39 @@
 
         local function patch_b(ins, target)
             fc.code[ins + 2] = target
+        end
+
+        -- Labels are block-scoped: a goto may target a label in its own block
+        -- or an enclosing one, never inside a nested function (each function
+        -- has its own `fc` and therefore its own block stack).
+        local function block_open()
+            local b = { labels = {}, gotos = {}, tail_label = nil }
+            fc.blocks[#fc.blocks + 1] = b
+            return b
+        end
+
+        -- Close the innermost block. A goto still pending for a label that
+        -- ended the block is the `::continue::` shape: jumping there is the
+        -- same as leaving the block, so it targets the block end and skips the
+        -- scope rule. Everything else moves out to the enclosing block.
+        local function block_close()
+            local n = #fc.blocks
+            local b = fc.blocks[n]
+            fc.blocks[n] = nil
+            local parent = fc.blocks[n - 1]
+            for i = 1, #b.gotos do
+                local g = b.gotos[i]
+                if b.tail_label == g.name then
+                    patch_target(g.pc, here())
+                elseif parent then
+                    parent.gotos[#parent.gotos + 1] = g
+                else
+                    error(syntaxName .. ":" .. g.line ..
+                          ": syntax error: no visible label '" .. g.name ..
+                          "' for <goto> at line " .. g.line, 0)
+                end
+            end
+            return b
         end
 
         local function patch_nres(ins, nres)

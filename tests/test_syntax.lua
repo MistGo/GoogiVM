@@ -37,6 +37,9 @@ return function(t)
         "for i = 1, 2, 3 do break end",
         "for k, v in pairs({}) do end",
         "for k in next, {}, nil do end",
+        -- LuaJIT dialect: labels and goto.
+        "::label::",
+        "::label:: goto label",
         "local function f() end",
         "local function f(a, b, ...) return ... end",
         "function f() end",
@@ -155,7 +158,6 @@ return function(t)
         "return ~1",
         "return 5 // 2",
         "goto x",
-        "::label::",
         "local x <const> = 1",
     }
 

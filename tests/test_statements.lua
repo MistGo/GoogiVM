@@ -15,6 +15,78 @@ return function(t)
     t:expect1("local x = 1; do local x = 2 end; return x", 1)
     t:expect1("local x = 1; local x = x + 1; local x = x + 1; return x", 3)
 
+    -- goto / labels (LuaJIT extension). The `continue` shape, a backward
+    -- loop, a forward jump over code, and a jump out of a nested block.
+    t:expect([[
+local out = {}
+for i = 1, 6 do
+    if i % 2 == 0 then goto continue end
+    out[#out + 1] = i
+    ::continue::
+end
+return table.concat(out, ",")
+]], P("1,3,5"))
+
+    t:expect([[
+local i = 0
+::again::
+i = i + 1
+if i < 3 then goto again end
+return i
+]], P(3))
+
+    t:expect([[
+local x = 0
+goto skip
+x = 99
+::skip::
+return x
+]], P(0))
+
+    t:expect([[
+local n = 0
+do
+    n = 1
+    goto done
+end
+n = 2
+::done::
+return n
+]], P(1))
+
+    t:expect([[
+local t = {}
+for i = 1, 3 do
+    for j = 1, 3 do
+        if j == 2 then goto next end
+        t[#t + 1] = i .. ":" .. j
+    end
+    ::next::
+end
+return table.concat(t, " ")
+]], P("1:1 2:1 3:1"))
+
+    t:expect([[
+local s = 0
+local i = 0
+while i < 6 do
+    i = i + 1
+    if i % 3 == 0 then goto cont end
+    s = s + i
+    ::cont::
+end
+return s
+]], P(12))
+
+    -- Invalid uses are rejected at compile time, like LuaJIT.
+    t:compile_error("goto nowhere")
+    t:compile_error("goto skip local a = 1 ::skip:: return a")
+    t:compile_error("::a:: ::a:: return 1")
+    t:compile_error("do ::x:: end return (function() goto x end)()")
+    t:compile_error("return 1 ::x::")
+    -- A label on its own is fine.
+    t:expect1("::x:: return 1", 1)
+
     -- If/elseif/else and branch scopes.
     t:expect1("if true then return 1 else return 2 end", 1)
     t:expect1("if false then return 1 else return 2 end", 2)

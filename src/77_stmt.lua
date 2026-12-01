@@ -188,12 +188,80 @@
                    tk == "elseif" or tk == "until" or tk == ";"
         end
 
+        local function check_goto_scope(g, lbl)
+            if lbl.nlocals > g.nlocals then
+                local d = fc.locals[g.nlocals + 1]
+                error(syntaxName .. ":" .. g.line ..
+                      ": syntax error: <goto> at line " .. g.line ..
+                      " jumps into the scope of local '" ..
+                      (d and d.name or "?") .. "'", 0)
+            end
+        end
+
+        local function parse_label()
+            advance() -- ::
+            if tk ~= "name" then
+                fail("label expected")
+            end
+            local name = tv
+            advance()
+            expect("::")
+            local b = fc.blocks[#fc.blocks]
+            if b.labels[name] then
+                fail("label '" .. name .. "' already defined")
+            end
+            local lbl = { pc = here(), nlocals = fc.nlocals }
+            b.labels[name] = lbl
+            b.tail_label = name
+            local keep = {}
+            for i = 1, #b.gotos do
+                local g = b.gotos[i]
+                if g.name == name then
+                    check_goto_scope(g, lbl)
+                    patch_target(g.pc, lbl.pc)
+                else
+                    keep[#keep + 1] = g
+                end
+            end
+            b.gotos = keep
+        end
+
+        local function parse_goto()
+            advance() -- goto
+            if tk ~= "name" then
+                fail("label expected")
+            end
+            local name = tv
+            local gline = line_of(tp)
+            advance()
+            local g = {
+                name = name, pc = emit(JMP, 0, 0, 0),
+                nlocals = fc.nlocals, line = gline,
+            }
+            -- A label already in scope is a backward jump: patch immediately.
+            for i = #fc.blocks, 1, -1 do
+                local lbl = fc.blocks[i].labels[name]
+                if lbl then
+                    check_goto_scope(g, lbl)
+                    patch_target(g.pc, lbl.pc)
+                    return
+                end
+            end
+            local b = fc.blocks[#fc.blocks]
+            b.gotos[#b.gotos + 1] = g
+        end
+
         parse_block = function(stop1, stop2, stop3)
             enter_syntax_level()
+            local blk = block_open()
             while tk ~= "eof" and tk ~= stop1 and
                   (not stop2 or tk ~= stop2) and
                   (not stop3 or tk ~= stop3) do
+                local was_label = (tk == "::")
                 local last = parse_stmt()
+                if not was_label then
+                    blk.tail_label = nil
+                end
                 -- PUC's chunk grammar allows one ';' after a statement and
                 -- stops after return/break.
                 accept(";")
@@ -201,6 +269,7 @@
                     break
                 end
             end
+            block_close()
             syntax_level = syntax_level - 1
         end
 
@@ -630,6 +699,10 @@
                 return parse_break()
             elseif tk == "return" then
                 return parse_return()
+            elseif tk == "::" then
+                parse_label()
+            elseif tk == "goto" then
+                parse_goto()
             elseif tk == "name" or tk == "(" then
                 parse_assignment_or_call()
             else
@@ -639,13 +712,19 @@
 
         fc = new_fc(nil, true, 0)
         advance()
+        local root_block = block_open()
         while tk ~= "eof" do
+            local was_label = (tk == "::")
             local last = parse_stmt()
+            if not was_label then
+                root_block.tail_label = nil
+            end
             accept(";")
             if last then
                 break
             end
         end
+        block_close()
         if tk ~= "eof" then
             fail("'<eof>' expected")
         end
