@@ -344,6 +344,9 @@ local FOP = {
     -- one dispatch. The argument list and CALLD stay as they are, so this
     -- covers computed arguments, multiple returns and tail calls alike.
     METHOD_PREP = 104, CALL_INDEX_PREP = 105,
+    -- `self.f = self.f <op> x`: the staging copy, the field read, the
+    -- arithmetic and the field write in one dispatch. B is +reg or -constant.
+    FIELD_ASSIGN_SELF = 106,
 
 }
 
@@ -1588,6 +1591,24 @@ run_closure = function(fn, trace, ...)
                                         S[top] = t[k]
                                         S[base + C[pc + 3] - 1] = top
                                         pc = pc + 16
+                                    elseif op == 106 then
+                                        -- `self.f = self.f <op> x`
+                                        local t = S[base + C[pc + 1] - 1]
+                                        local k = K[C[pc + 2]]
+                                        local v = t[k]
+                                        local od = C[pc + 3]
+                                        local y = (od > 0) and S[base + od - 1]
+                                                    or K[-od]
+                                        local kind = C[pc + 4]
+                                        if kind == 13 then v = v + y
+                                        elseif kind == 14 then v = v - y
+                                        elseif kind == 15 then v = v * y
+                                        elseif kind == 16 then v = v / y
+                                        elseif kind == 17 then v = v % y
+                                        elseif kind == 18 then v = v ^ y
+                                        else v = v .. y end
+                                        t[k] = v
+                                        pc = pc + 28
                                     else
                                         error("bad fused bytecode", 0)
                                     end
@@ -8298,6 +8319,27 @@ local function custom_loadstring(source, env, opts)
                             co[pc + 1], co[pc + 9], co[pc + 10], 3)
                         co[pc + 4] = 12
                     end
+                end
+            end
+
+            -- `self.f = self.f <op> x`: MOVLOCAL staging, field read,
+            -- arithmetic, field write. Runs after the main pass, so all four
+            -- already exist as fused instructions.
+            for pc = 1, n, 4 do
+                if not dead[pc] and co[pc] == FOP.MOVLOCAL and pc + 28 <= n and
+                   not dead[pc + 8] and co[pc + 8] == FOP.FIELD_R and
+                   co[pc + 9] == co[pc + 2] and
+                   not dead[pc + 16] and
+                   (co[pc + 16] == FOP.PUSH_OP_RS or
+                    co[pc + 16] == FOP.PUSH_OP_KS) and
+                   not dead[pc + 24] and co[pc + 24] == SETFIELD and
+                   co[pc + 25] == co[pc + 1] and co[pc + 26] == co[pc + 10] and
+                   no_targets(pc, 7) then
+                    local od = (co[pc + 16] == FOP.PUSH_OP_RS) and co[pc + 17]
+                               or -co[pc + 17]
+                    put(pc, FOP.FIELD_ASSIGN_SELF, co[pc + 2], co[pc + 10],
+                        od, 7)
+                    co[pc + 4] = co[pc + 20]
                 end
             end
 

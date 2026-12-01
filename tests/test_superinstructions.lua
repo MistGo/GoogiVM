@@ -76,6 +76,7 @@ return function(t)
             { 101, "INDEX_OR_K", "local t={} local s=0 for i=1,3 do t[i]=(t[i] or 0)+i end return t" },
             { 104, "METHOD_PREP", "local t={m=function(self,x) return x end} local s=1 local r=t:m(s) return r" },
             { 105, "CALL_INDEX_PREP", "local t={f=function(x) return x end} local k='f' local s=1 local r=t[k](s) return r" },
+            { 106, "FIELD_ASSIGN_SELF", "local o={f=1} local function m(self,x) self.f = self.f + x end m(o,2) return o.f" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -1614,5 +1615,38 @@ t.m = function(self, a, b)
     return tostring(self == t), a + b
 end
 return t:m(1, 2), calls
+]])
+
+    -- `self.f = self.f <op> x` keeps the read/write order and the operator.
+    t:compare([[
+local log = {}
+local t = setmetatable({}, {
+    __index = function(_, k) log[#log + 1] = "g" .. k; return 10 end,
+    __newindex = function(tt, k, v) log[#log + 1] = "s" .. k .. v; rawset(tt, k, v) end,
+})
+local function add(self, x) self.n = self.n + x end
+local function sub(self, x) self.n = self.n - x end
+local function mul(self, x) self.n = self.n * x end
+local function cat(self, x) self.s = self.s .. x end
+add(t, 5)
+sub(t, 3)
+mul(t, 2)
+cat(t, "!")
+return t.n, t.s, table.concat(log, ",")
+]])
+
+    -- The receiver is read before the right-hand side, and a failing
+    -- __index still reports the field access.
+    t:compare([[
+local order = {}
+local t = {}
+local function rhs() order[#order + 1] = "rhs"; return 1 end
+local function run(self, x) self.f = self.f + x end
+local ok = pcall(run, t, rhs())
+local ok2, err = pcall(function()
+    local bad = nil
+    bad.f = bad.f + 1
+end)
+return tostring(ok), tostring(ok2), type(err)
 ]])
 end
