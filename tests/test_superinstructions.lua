@@ -77,6 +77,7 @@ return function(t)
             { 104, "METHOD_PREP", "local t={m=function(self,x) return x end} local s=1 local r=t:m(s) return r" },
             { 105, "CALL_INDEX_PREP", "local t={f=function(x) return x end} local k='f' local s=1 local r=t[k](s) return r" },
             { 106, "FIELD_ASSIGN_SELF", "local o={f=1} local function m(self,x) self.f = self.f + x end m(o,2) return o.f" },
+            { 107, "ASSIGN_UV_K", "local n=0 local function f() n = n + 1 return n end f() return n" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -1648,5 +1649,28 @@ local ok2, err = pcall(function()
     bad.f = bad.f + 1
 end)
 return tostring(ok), tostring(ok2), type(err)
+]])
+
+    -- Upvalue updates keep the operator and the value order.
+    t:compare([[
+local n, s, p = 0, "", 2
+local function bump()
+    n = n + 1
+    s = s .. "x"
+    p = p * 3
+    return n, s, p
+end
+bump(); bump()
+return n, s, p
+]])
+
+    t:compare([[
+local x = 10
+local function run()
+    x = x - 4
+    x = x / 2
+    return x
+end
+return run(), x
 ]])
 end

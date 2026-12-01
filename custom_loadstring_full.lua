@@ -347,6 +347,8 @@ local FOP = {
     -- `self.f = self.f <op> x`: the staging copy, the field read, the
     -- arithmetic and the field write in one dispatch. B is +reg or -constant.
     FIELD_ASSIGN_SELF = 106,
+    -- `u = u <op> k` for an upvalue: GETUPVAL + PUSH_OP_KS + SETUPVAL.
+    ASSIGN_UV_K = 107,
 
 }
 
@@ -1609,6 +1611,20 @@ run_closure = function(fn, trace, ...)
                                         else v = v .. y end
                                         t[k] = v
                                         pc = pc + 28
+                                    elseif op == 107 then
+                                        -- `u = u <op> k` for an upvalue
+                                        local u = U[C[pc + 1] + 4]
+                                        local v = u.v
+                                        local kind = C[pc + 4]
+                                        if kind == 13 then v = v + K[C[pc + 2]]
+                                        elseif kind == 14 then v = v - K[C[pc + 2]]
+                                        elseif kind == 15 then v = v * K[C[pc + 2]]
+                                        elseif kind == 16 then v = v / K[C[pc + 2]]
+                                        elseif kind == 17 then v = v % K[C[pc + 2]]
+                                        elseif kind == 18 then v = v ^ K[C[pc + 2]]
+                                        else v = v .. K[C[pc + 2]] end
+                                        u.v = v
+                                        pc = pc + 16
                                     else
                                         error("bad fused bytecode", 0)
                                     end
@@ -8319,6 +8335,18 @@ local function custom_loadstring(source, env, opts)
                             co[pc + 1], co[pc + 9], co[pc + 10], 3)
                         co[pc + 4] = 12
                     end
+                end
+            end
+
+            -- `u = u <op> k` for an upvalue: GETUPVAL pushes the cell value,
+            -- PUSH_OP_KS applies the constant and SETUPVAL stores it back.
+            for pc = 1, n, 4 do
+                if not dead[pc] and co[pc] == GETUPVAL and pc + 12 <= n and
+                   not dead[pc + 4] and co[pc + 4] == FOP.PUSH_OP_KS and
+                   not dead[pc + 12] and co[pc + 12] == SETUPVAL and
+                   co[pc + 13] == co[pc + 1] and no_targets(pc, 4) then
+                    put(pc, FOP.ASSIGN_UV_K, co[pc + 1], co[pc + 5], 0, 4)
+                    co[pc + 4] = co[pc + 8]
                 end
             end
 
