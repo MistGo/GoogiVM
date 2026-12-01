@@ -52,7 +52,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 
 ---
 
-## 4. Bytecode & Superinstructions (Opcodes 1-243)
+## 4. Bytecode & Superinstructions (Opcodes 1-247)
 
 ### Base Opcodes (`1–51`)
 
@@ -68,7 +68,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 | `36–43` | `NEWTABLE`, `FIELD`, `INDEX`, `SETFIELD`, `SETINDEX`, `SELF`, `SETLIST`, `SETLISTMULTI` | Table creation, reads, writes, methods, and array initializers |
 | `44–50` | `MARK`, `POP`, `FORPREP`, `FORLOOP`, `CLOSURE`, `PEEK`, `NOP` | Multi-return markers, numeric `for`, closures, and stack helpers |
 
-### Fused Superinstructions (`52-243`)
+### Fused Superinstructions (`52-247`)
 
 `optimize_code(co, n)` runs after a function is compiled. **It never shifts instruction addresses:** it overwrites the first instruction of a matched pattern and marks the remaining `len - 1` instruction slots in `dead[]`. The VM advances `pc` by `4 * len` (e.g., `+8`, `+12`, `+16`, `+20`, `+24`, `+32`, `+36`, `+40`, `+48`, `+52`, `+56`, `+60`, `+72`, `+96`, `+144`, or `+288`).
 
@@ -141,6 +141,7 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `239` | `JMPF_AND2` | `A and B` as one branch. The first comparison short-circuits straight to the false target; only when it holds does the second run, with its own comparison kind (the compiler stores it inverted for the `or` form). One dispatch instead of two, and the second comparison is skipped when the first fails |
 | `240–241` | `INDEX_TARGET_PREP`, `INDEX_STORE` | Indexed-store plumbing, folded independently of the value expression: `GETLOCAL t; MOVLOCAL kt,k; SETLOCAL bt`, and `GETLOCAL v; [CLEARREG;] SETINDEX bt,kt`. Covers constructors, calls and arithmetic alike; the late pass leaves the larger patterns first claim |
 | `242–243` | `ASSIGN_INDEX_K`, `CLEARREG_KEEP` | `target = target <op> t[constant]` in one dispatch (constant-key twin of `ASSIGN_INDEX`), and `GETLOCAL r; CLEARREG; SETLOCAL r` collapsed to the clear it performs, keeping `r` |
+| `244–247` | `ASSIGN_CELL`, `FORLOOP_ADD_CELL`, `ASSIGN_UV`, `FORLOOP_ADD_UV` | `target = target <op> cell` and `target = target <op> upvalue`, plus the numeric-`for` variants that also advance the loop: `for i do s = s + captured end`, the accumulator loop around a closure |
 
 Opcode `197` is `CLEARREG`: it nils a range of registers (`A` = first slot,
 `B` = count). The compiler emits it at scope exits, loop exits and after table

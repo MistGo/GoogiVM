@@ -308,6 +308,11 @@ local FOP = {
     ASSIGN_INDEX_K = 242,
     -- `GETLOCAL r; CLEARREG; SETLOCAL r`: clear a scope without losing r.
     CLEARREG_KEEP = 243,
+    -- `target = target <op> cell` for a captured local.
+    ASSIGN_CELL = 244,
+    FORLOOP_ADD_CELL = 245,
+    ASSIGN_UV = 246,
+    FORLOOP_ADD_UV = 247,
     -- `select(k, ...)` answered straight from the vararg table. Reuses the
     -- retired 95 slot so the dispatch tree needs no new top-level branch.
     CALL_SELECT_V = 95,
@@ -3899,6 +3904,77 @@ run_closure = function(fn, trace, ...)
                                                     S[r] = keep
                                                 end
                                                 pc = pc + 12
+                                            elseif op == 244 then
+                                                -- `target = target <op> cell`
+                                                local a = base + C[pc + 1] - 1
+                                                local cell = S[base + C[pc + 2] - 1]
+                                                local v = S[a]
+                                                local kind = C[pc + 4]
+                                                if kind == 13 then v = v + cell.v
+                                                elseif kind == 14 then v = v - cell.v
+                                                elseif kind == 15 then v = v * cell.v
+                                                elseif kind == 16 then v = v / cell.v
+                                                elseif kind == 17 then v = v % cell.v
+                                                elseif kind == 18 then v = v ^ cell.v
+                                                else v = v .. cell.v end
+                                                S[a] = v
+                                                pc = pc + 16
+                                            elseif op == 245 then
+                                                -- numeric `for` step plus
+                                                -- `target = target + cell`
+                                                local r = base + C[pc + 1] - 1
+                                                local step = S[r + 2]
+                                                local limit = S[r + 1]
+                                                local idx = S[r] + step
+                                                if (step > 0 and idx <= limit) or
+                                                   (step < 0 and idx >= limit) then
+                                                    S[r] = idx
+                                                    S[base + C[pc + 2] - 1] = idx
+                                                    local b = C[pc + 3]
+                                                    trace[1] = b
+                                                    local a = base + C[b + 1] - 1
+                                                    local cell = S[base + C[b + 2] - 1]
+                                                    S[a] = S[a] + cell.v
+                                                    local nxt = b + 16
+                                                    if nxt ~= pc then pc = nxt end
+                                                else
+                                                    pc = pc + 4
+                                                end
+                                            elseif op == 246 then
+                                                -- `target = target <op> upvalue`
+                                                local a = base + C[pc + 1] - 1
+                                                local uv = U[C[pc + 2] + 4]
+                                                local v = S[a]
+                                                local kind = C[pc + 4]
+                                                if kind == 13 then v = v + uv.v
+                                                elseif kind == 14 then v = v - uv.v
+                                                elseif kind == 15 then v = v * uv.v
+                                                elseif kind == 16 then v = v / uv.v
+                                                elseif kind == 17 then v = v % uv.v
+                                                elseif kind == 18 then v = v ^ uv.v
+                                                else v = v .. uv.v end
+                                                S[a] = v
+                                                pc = pc + 16
+                                            elseif op == 247 then
+                                                -- numeric `for` step plus
+                                                -- `target = target + upvalue`
+                                                local r = base + C[pc + 1] - 1
+                                                local step = S[r + 2]
+                                                local limit = S[r + 1]
+                                                local idx = S[r] + step
+                                                if (step > 0 and idx <= limit) or
+                                                   (step < 0 and idx >= limit) then
+                                                    S[r] = idx
+                                                    S[base + C[pc + 2] - 1] = idx
+                                                    local b = C[pc + 3]
+                                                    trace[1] = b
+                                                    local a = base + C[b + 1] - 1
+                                                    S[a] = S[a] + U[C[b + 2] + 4].v
+                                                    local nxt = b + 16
+                                                    if nxt ~= pc then pc = nxt end
+                                                else
+                                                    pc = pc + 4
+                                                end
                                             else
                                                 error("bad fused bytecode", 0)
                                             end
@@ -6008,6 +6084,30 @@ local function custom_loadstring(source, env, opts)
                     end
                 end
 
+                -- target = target op cell (captured local)
+                if co[pos] == GETLOCAL and co[pos + 4] == GETCELL and
+                   co[pos + 12] == SETLOCAL and
+                   co[pos + 13] == co[pos + 1] and can(pos, 4) then
+                    local kind = assign_kind[co[pos + 8]]
+                    if kind then
+                        put(pos, FOP.ASSIGN_CELL, co[pos + 1], co[pos + 5], 0, 4)
+                        co[pos + 4] = kind
+                        return pos + 16
+                    end
+                end
+
+                -- target = target op upvalue
+                if co[pos] == GETLOCAL and co[pos + 4] == GETUPVAL and
+                   co[pos + 12] == SETLOCAL and
+                   co[pos + 13] == co[pos + 1] and can(pos, 4) then
+                    local kind = assign_kind[co[pos + 8]]
+                    if kind then
+                        put(pos, FOP.ASSIGN_UV, co[pos + 1], co[pos + 5], 0, 4)
+                        co[pos + 4] = kind
+                        return pos + 16
+                    end
+                end
+
                 -- dest = a op b  (destination differs from the left operand)
                 if co[pos] == GETLOCAL and
                    (co[pos + 4] == GETLOCAL or co[pos + 4] == LOADK) and
@@ -7346,6 +7446,10 @@ local function custom_loadstring(source, env, opts)
                         local fused, nxt
                         if bop == FOP.ASSIGN_RR and co[bt + 4] == 13 then
                             fused, nxt = FOP.FORLOOP_ADD_RR, bt + 16
+                        elseif bop == FOP.ASSIGN_CELL and co[bt + 4] == 13 then
+                            fused, nxt = FOP.FORLOOP_ADD_CELL, bt + 16
+                        elseif bop == FOP.ASSIGN_UV and co[bt + 4] == 13 then
+                            fused, nxt = FOP.FORLOOP_ADD_UV, bt + 16
                         elseif bop == FOP.ASSIGN_RK and co[bt + 4] == 13 then
                             fused, nxt = FOP.FORLOOP_ADD_RK, bt + 16
                         elseif bop == FOP.ASSIGN_INDEX and co[bt + 4] == 13 and

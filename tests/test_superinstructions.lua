@@ -66,6 +66,10 @@ return function(t)
             { 241, "INDEX_STORE", "local t={} for i=1,3 do t[i]={x=i,y=i} end return t" },
             { 242, "ASSIGN_INDEX_K", "local s=0 local t={5,6} for i=1,3 do s=s+t[1] end return s" },
             { 243, "CLEARREG_KEEP", "local s=0 for i=1,3 do local t={i,i+1,i+2} s=s+t[1] end return s" },
+            { 244, "ASSIGN_CELL", "local sp=1 local function g() return sp end local s=2 s=s+sp return s+g()" },
+            { 245, "FORLOOP_ADD_CELL", "local sp=2 local function g() return sp end local s=0 for i=1,3 do s=s+sp end return s,g()" },
+            { 246, "ASSIGN_UV", "local sp=2 local function g() local s=1 s=s+sp return s end return g()" },
+            { 247, "FORLOOP_ADD_UV", "local sp=2 local function g() local s=0 for i=1,3 do s=s+sp end return s end return g()" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -1385,5 +1389,60 @@ for i = 1, 5 do
     out[i] = a[1] + b[1] + a[2]
 end
 return out[1], out[5], #out
+]])
+
+    -- Accumulating a captured local (cell) and an upvalue inside loops.
+    t:compare([[
+local sp = 3
+local function get() return sp end
+local s = 0
+for i = 1, 100 do s = s + sp end
+return s, get(), sp
+]])
+
+    t:compare([[
+local sp = 3
+local function run(n)
+    local s = 0
+    for i = 1, n do s = s + sp end
+    return s
+end
+return run(100), sp
+]])
+
+    -- The body may change the value it accumulates; order must hold.
+    t:compare([[
+local u = 1
+local function run(n)
+    local s = 0
+    for i = 1, n do
+        s = s + u
+        u = u + 2
+    end
+    return s, u
+end
+return run(5)
+]])
+
+    -- Other operators and metamethods through the fused cell/upvalue paths.
+    t:compare([[
+local mt = { __sub = function(a, b) return a.n - b end }
+local u = setmetatable({ n = 10 }, mt)
+local function run(n)
+    local s = 20
+    for i = 1, n do s = s - u end
+    return s
+end
+return run(3)
+]])
+
+    t:compare([[
+local sep = "-"
+local function join(n)
+    local s = ""
+    for i = 1, n do s = s .. sep end
+    return s
+end
+return join(5), sep
 ]])
 end
