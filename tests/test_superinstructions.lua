@@ -72,6 +72,8 @@ return function(t)
             { 247, "FORLOOP_ADD_UV", "local sp=2 local function g() local s=0 for i=1,3 do s=s+sp end return s end return g()" },
             { 98, "JMPF_CMP_FIELDS", "local a={score=1} local b={score=2} if a.score ~= b.score then return 1 end return 0" },
             { 99, "CMP_FIELDS", "local a={id=1} local b={id=2} return a.id < b.id" },
+            { 100, "INDEX_ADD_OR_K", "local t={} for i=1,3 do t[i]=(t[i] or 0)+1 end return t" },
+            { 101, "INDEX_OR_K", "local t={} local s=0 for i=1,3 do t[i]=(t[i] or 0)+i end return t" },
         }
         for i = 1, #checks do
             local op, name, src = checks[i][1], checks[i][2], checks[i][3]
@@ -1514,5 +1516,50 @@ end)
 local out = {}
 for i = 1, #rows do out[i] = rows[i].k .. ":" .. rows[i].id end
 return table.concat(out, " ")
+]])
+
+    -- `t[k] = (t[k] or 0) + 1`: the counter keeps its old value, and the
+    -- default applies to missing *and* false entries.
+    t:compare([[
+local t = {}
+for i = 1, 30 do t[i % 4] = (t[i % 4] or 0) + 1 end
+local f = { k = false }
+f.k = (f.k or 7) + 1
+return t[0], t[1], t[2], t[3], f.k
+]])
+
+    t:compare([[
+local t = {}
+for w in string.gmatch("a b a c b a", "%a+") do t[w] = (t[w] or 0) + 1 end
+return t.a, t.b, t.c
+]])
+
+    -- The read happens before the write, through the same metamethods.
+    t:compare([[
+local log = {}
+local t = setmetatable({}, {
+    __index = function(_, k) log[#log + 1] = "g" .. k; return 10 end,
+    __newindex = function(tt, k, v) log[#log + 1] = "s" .. k .. v; rawset(tt, k, v) end,
+})
+t.x = (t.x or 0) + 5
+return t.x, table.concat(log, ",")
+]])
+
+    -- A non-constant increment still goes through the staged target.
+    t:compare([[
+local t = {}
+local total = 0
+for i = 1, 20 do
+    t[i % 3] = (t[i % 3] or 0) + i
+    total = total + t[i % 3]
+end
+return t[0], t[1], t[2], total
+]])
+
+    -- A nil table or a non-numeric entry must still raise the usual errors.
+    t:compare([[
+local ok1 = pcall(function() local t = nil; t.k = (t.k or 0) + 1 end)
+local ok2 = pcall(function() local t = { k = "s" }; t.k = (t.k or 0) + 1 end)
+return tostring(ok1), tostring(ok2)
 ]])
 end
