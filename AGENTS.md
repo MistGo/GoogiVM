@@ -22,14 +22,28 @@ local chunk, err = custom_loadstring(source, env, options)
 
 ## Hard constraints
 
-- Keep the public API compatible.
-- Keep the implementation pure Lua.
-- Do not use `load`, `loadstring`, FFI, `debug`, `io`, or `os` in the interpreter.
-- Do not add runtime dependencies.
-- Keep the default environment empty.
-- Keep the Lua 5.1 target grammar: no `goto`, `//`, `_ENV`, or 5.2+ attributes.
-- Do not claim this interpreter is faster than native LuaJIT.
-- Do not weaken existing tests to make a change pass.
+- Keep the implementation pure Lua and dependency-free. The sandbox in the target host has no C modules either.
+- Do not use `load`, `loadstring`, FFI, `debug`, `io`, or `os` in the interpreter. This is the product, not a style rule: players drop untrusted scripts into a host where all of that has been stripped, and guest code must never be able to generate or load host code.
+- Keep the default environment empty: a `nil` env means a fresh empty table, **not** `_G`.
+- Do not weaken existing tests to make a change pass. The tests are the only guarantee of PUC-compatible semantics.
+- The public API (`custom_loadstring(source, env, options) -> fn | nil, err`) may evolve: nothing outside this repository depends on it yet. Keep the documented call working unless a change pays for itself.
+
+### Target grammar: the LuaJIT 2.1 dialect
+
+Guest source is Lua 5.1 plus the extensions this LuaJIT build accepts. Verified against LuaJIT 2.1.1720049189:
+
+| Feature | LuaJIT | GoogiVM now |
+|---|---|---|
+| `goto` / `::label::` | accepted | **not implemented** |
+| `\z` string escape | accepted | **not implemented** |
+| hex float literal (`0x1p4`) | accepted | **not implemented** |
+| hex integer literal (`0x10`) | accepted | supported |
+
+Not adopted, because this LuaJIT rejects or does not implement them: `//`, bitwise `& | ~ << >>`, `<const>`/`<close>` attributes, `_ENV`, `__len` on tables, `table.pack`/`table.unpack`, `math.type`, `utf8`.
+
+### Speed policy
+
+The goal is to close the gap to native LuaJIT, not to advertise it. Report measured ratios for every change (`benchmarks/corpus/runner.lua` plus the A/B harness), and never claim a win over native without a benchmark that shows it.
 
 The test harness may use `loadstring`/`load`, `os.clock`, `print`, and `dofile`. That is test infrastructure, not the library.
 
