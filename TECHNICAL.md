@@ -164,7 +164,7 @@ registers once at the loop exit rather than once per iteration.
 ## 5. Virtual Machine (`run_closure`)
 
 - **Shared Stack (`S`) & Explicit Frames (`frames`):**
-  All active interpreted functions share a single Lua table `S`. Frame `fi` has its local registers at `S[base .. base + maxreg - 1]` and its expression stack above `base + maxreg - 1`.
+  All active interpreted functions share a single Lua table `S`. The local `base` is the frame pointer **minus one**, so register `r` of frame `fi` is `S[base + r]` and every operand access avoids a `- 1` (one LuaJIT `SUBVN` per register operand). Frame records still store the real pointer (`cur.base`, `frame.base`); the loop converts with `base = cur.base - 1`. Registers occupy `S[base + 1 .. base + maxreg]` and the expression stack grows above them.
 - **Frame Pooling (`free_frames`):**
   Returning from an interpreted call recycles the frame table into `free_frames` (up to 64 entries), eliminating table allocations on hot call paths (`fib`, recursion, closures). Before pooling, the frame's `p`/`ups`/`env`/`cl`/`va` fields are cleared so a recycled record is not a GC root.
 - **Tail-Call Optimization (`CALLD` with `C = 1`):**

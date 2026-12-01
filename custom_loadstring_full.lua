@@ -1053,7 +1053,11 @@ run_closure = function(fn, trace, ...)
     local free_frames = ctx.__free
     local free_frame_count = #free_frames
 
-    local base = 1
+    -- `base` is the frame pointer minus one: register r lives at
+    -- `S[base + r]`, so no operand access pays an extra `- 1` (one LuaJIT
+    -- SUBVN per register operand). Frame records still store the real frame
+    -- pointer in `base`/`frame.base`.
+    local base = 0
     local maxreg = p.maxreg
     local va = nil
 
@@ -1105,7 +1109,7 @@ run_closure = function(fn, trace, ...)
         cur = ctx.__cur
         cur.p = p
         cur.ups = info
-        cur.base = base
+        cur.base = base + 1
         cur.pc = 1
         cur.ret_sp = 0
         cur.wanted = -1
@@ -1115,7 +1119,7 @@ run_closure = function(fn, trace, ...)
         cur.line = nil
     else
         cur = {
-            p = p, ups = info, base = base, pc = 1,
+            p = p, ups = info, base = base + 1, pc = 1,
             ret_sp = 0, wanted = -1, va = va, env = cenv, cl = fn,
             line = nil,
         }
@@ -1155,36 +1159,36 @@ run_closure = function(fn, trace, ...)
                         if op < 59 then
                             if op < 55 then
                                 if op == 52 then
-                                    S[base + C[pc + 1] - 1] = S[base + C[pc + 2] - 1]
+                                    S[base + C[pc + 1]] = S[base + C[pc + 2]]
                                     pc = pc + 8
                                 elseif op == 53 then
-                                    S[base + C[pc + 1] - 1] = S[base + C[pc + 2] - 1]
+                                    S[base + C[pc + 1]] = S[base + C[pc + 2]]
                                     pc = pc + 12
                                 elseif op == 54 then
-                                    S[base + C[pc + 1] - 1] =
-                                        { v = S[base + C[pc + 2] - 1] }
+                                    S[base + C[pc + 1]] =
+                                        { v = S[base + C[pc + 2]] }
                                     pc = pc + 12
                                 else
                                     error("bad fused bytecode", 0)
                                 end
                             else
                                 if op == 55 then
-                                    S[base + C[pc + 1] - 1] = K[C[pc + 2]]
+                                    S[base + C[pc + 1]] = K[C[pc + 2]]
                                     pc = pc + 8
                                 elseif op == 56 then
-                                    local dest = base + C[pc + 1] - 1
-                                    local t = S[base + C[pc + 2] - 1]
-                                    local k = S[base + C[pc + 3] - 1]
+                                    local dest = base + C[pc + 1]
+                                    local t = S[base + C[pc + 2]]
+                                    local k = S[base + C[pc + 3]]
                                     S[dest] = t[k]
                                     pc = pc + 16
                                 elseif op == 57 then
-                                    local dest = base + C[pc + 1] - 1
-                                    local t = S[base + C[pc + 2] - 1]
+                                    local dest = base + C[pc + 1]
+                                    local t = S[base + C[pc + 2]]
                                     S[dest] = t[K[C[pc + 3]]]
                                     pc = pc + 12
                                 elseif op == 58 then
                                     top = top + 1
-                                    S[top] = S[base + C[pc + 1] - 1] + S[base + C[pc + 2] - 1]
+                                    S[top] = S[base + C[pc + 1]] + S[base + C[pc + 2]]
                                     pc = pc + 12
                                 else
                                     error("bad fused bytecode", 0)
@@ -1194,15 +1198,15 @@ run_closure = function(fn, trace, ...)
                             if op < 62 then
                                 if op == 59 then
                                     top = top + 1
-                                    S[top] = S[base + C[pc + 1] - 1] + K[C[pc + 2]]
+                                    S[top] = S[base + C[pc + 1]] + K[C[pc + 2]]
                                     pc = pc + 12
                                 elseif op == 60 then
                                     top = top + 1
-                                    S[top] = S[base + C[pc + 1] - 1] - S[base + C[pc + 2] - 1]
+                                    S[top] = S[base + C[pc + 1]] - S[base + C[pc + 2]]
                                     pc = pc + 12
                                 elseif op == 61 then
                                     top = top + 1
-                                    S[top] = S[base + C[pc + 1] - 1] - K[C[pc + 2]]
+                                    S[top] = S[base + C[pc + 1]] - K[C[pc + 2]]
                                     pc = pc + 12
                                 else
                                     error("bad fused bytecode", 0)
@@ -1211,11 +1215,11 @@ run_closure = function(fn, trace, ...)
                                 if op < 64 then
                                     if op == 62 then
                                         top = top + 1
-                                        S[top] = S[base + C[pc + 1] - 1] * S[base + C[pc + 2] - 1]
+                                        S[top] = S[base + C[pc + 1]] * S[base + C[pc + 2]]
                                         pc = pc + 12
                                     elseif op == 63 then
                                         top = top + 1
-                                        S[top] = S[base + C[pc + 1] - 1] * K[C[pc + 2]]
+                                        S[top] = S[base + C[pc + 1]] * K[C[pc + 2]]
                                         pc = pc + 12
                                     else
                                         error("bad fused bytecode", 0)
@@ -1223,15 +1227,15 @@ run_closure = function(fn, trace, ...)
                                 else
                                     if op == 64 then
                                         top = top + 1
-                                        S[top] = S[base + C[pc + 1] - 1] / S[base + C[pc + 2] - 1]
+                                        S[top] = S[base + C[pc + 1]] / S[base + C[pc + 2]]
                                         pc = pc + 12
                                     elseif op == 65 then
                                         top = top + 1
-                                        S[top] = S[base + C[pc + 1] - 1] / K[C[pc + 2]]
+                                        S[top] = S[base + C[pc + 1]] / K[C[pc + 2]]
                                         pc = pc + 12
                                     elseif op == 66 then
                                         top = top + 1
-                                        S[top] = S[base + C[pc + 1] - 1] % S[base + C[pc + 2] - 1]
+                                        S[top] = S[base + C[pc + 1]] % S[base + C[pc + 2]]
                                         pc = pc + 12
                                     else
                                         error("bad fused bytecode", 0)
@@ -1244,15 +1248,15 @@ run_closure = function(fn, trace, ...)
                             if op < 70 then
                                 if op == 67 then
                                     top = top + 1
-                                    S[top] = S[base + C[pc + 1] - 1] % K[C[pc + 2]]
+                                    S[top] = S[base + C[pc + 1]] % K[C[pc + 2]]
                                     pc = pc + 12
                                 elseif op == 68 then
                                     top = top + 1
-                                    S[top] = S[base + C[pc + 1] - 1] ^ S[base + C[pc + 2] - 1]
+                                    S[top] = S[base + C[pc + 1]] ^ S[base + C[pc + 2]]
                                     pc = pc + 12
                                 elseif op == 69 then
                                     top = top + 1
-                                    S[top] = S[base + C[pc + 1] - 1] ^ K[C[pc + 2]]
+                                    S[top] = S[base + C[pc + 1]] ^ K[C[pc + 2]]
                                     pc = pc + 12
                                 else
                                     error("bad fused bytecode", 0)
@@ -1260,19 +1264,19 @@ run_closure = function(fn, trace, ...)
                             else
                                 if op == 70 then
                                     top = top + 1
-                                    S[top] = (S[base + C[pc + 1] - 1] == S[base + C[pc + 2] - 1])
+                                    S[top] = (S[base + C[pc + 1]] == S[base + C[pc + 2]])
                                     pc = pc + 12
                                 elseif op == 71 then
                                     top = top + 1
-                                    S[top] = (S[base + C[pc + 1] - 1] == K[C[pc + 2]])
+                                    S[top] = (S[base + C[pc + 1]] == K[C[pc + 2]])
                                     pc = pc + 12
                                 elseif op == 72 then
                                     top = top + 1
-                                    S[top] = (S[base + C[pc + 1] - 1] ~= S[base + C[pc + 2] - 1])
+                                    S[top] = (S[base + C[pc + 1]] ~= S[base + C[pc + 2]])
                                     pc = pc + 12
                                 elseif op == 73 then
                                     top = top + 1
-                                    S[top] = (S[base + C[pc + 1] - 1] ~= K[C[pc + 2]])
+                                    S[top] = (S[base + C[pc + 1]] ~= K[C[pc + 2]])
                                     pc = pc + 12
                                 else
                                     error("bad fused bytecode", 0)
@@ -1282,19 +1286,19 @@ run_closure = function(fn, trace, ...)
                             if op < 78 then
                                 if op == 74 then
                                     top = top + 1
-                                    S[top] = (S[base + C[pc + 1] - 1] < S[base + C[pc + 2] - 1])
+                                    S[top] = (S[base + C[pc + 1]] < S[base + C[pc + 2]])
                                     pc = pc + 12
                                 elseif op == 75 then
                                     top = top + 1
-                                    S[top] = (S[base + C[pc + 1] - 1] < K[C[pc + 2]])
+                                    S[top] = (S[base + C[pc + 1]] < K[C[pc + 2]])
                                     pc = pc + 12
                                 elseif op == 76 then
                                     top = top + 1
-                                    S[top] = (S[base + C[pc + 1] - 1] <= S[base + C[pc + 2] - 1])
+                                    S[top] = (S[base + C[pc + 1]] <= S[base + C[pc + 2]])
                                     pc = pc + 12
                                 elseif op == 77 then
                                     top = top + 1
-                                    S[top] = (S[base + C[pc + 1] - 1] <= K[C[pc + 2]])
+                                    S[top] = (S[base + C[pc + 1]] <= K[C[pc + 2]])
                                     pc = pc + 12
                                 else
                                     error("bad fused bytecode", 0)
@@ -1303,11 +1307,11 @@ run_closure = function(fn, trace, ...)
                                 if op < 80 then
                                     if op == 78 then
                                         top = top + 1
-                                        S[top] = (S[base + C[pc + 1] - 1] > S[base + C[pc + 2] - 1])
+                                        S[top] = (S[base + C[pc + 1]] > S[base + C[pc + 2]])
                                         pc = pc + 12
                                     elseif op == 79 then
                                         top = top + 1
-                                        S[top] = (S[base + C[pc + 1] - 1] > K[C[pc + 2]])
+                                        S[top] = (S[base + C[pc + 1]] > K[C[pc + 2]])
                                         pc = pc + 12
                                     else
                                         error("bad fused bytecode", 0)
@@ -1315,11 +1319,11 @@ run_closure = function(fn, trace, ...)
                                 else
                                     if op == 80 then
                                         top = top + 1
-                                        S[top] = (S[base + C[pc + 1] - 1] >= S[base + C[pc + 2] - 1])
+                                        S[top] = (S[base + C[pc + 1]] >= S[base + C[pc + 2]])
                                         pc = pc + 12
                                     elseif op == 81 then
                                         top = top + 1
-                                        S[top] = (S[base + C[pc + 1] - 1] >= K[C[pc + 2]])
+                                        S[top] = (S[base + C[pc + 1]] >= K[C[pc + 2]])
                                         pc = pc + 12
                                     elseif op == 82 then
                                         S[top] = (S[top] == K[C[pc + 1]])
@@ -1355,13 +1359,13 @@ run_closure = function(fn, trace, ...)
                                     S[top] = (S[top] >= K[C[pc + 1]])
                                     pc = pc + 8
                                 elseif op == 88 then
-                                    local t = S[base + C[pc + 1] - 1]
-                                    local k = S[base + C[pc + 2] - 1]
+                                    local t = S[base + C[pc + 1]]
+                                    local k = S[base + C[pc + 2]]
                                     top = top + 1
                                     S[top] = t[k]
                                     pc = pc + 12
                                 elseif op == 89 then
-                                    local t = S[base + C[pc + 1] - 1]
+                                    local t = S[base + C[pc + 1]]
                                     top = top + 1
                                     S[top] = t[K[C[pc + 2]]]
                                     pc = pc + 12
@@ -1372,18 +1376,18 @@ run_closure = function(fn, trace, ...)
                         else
                             if op < 93 then
                                 if op == 90 then
-                                    local t = S[base + C[pc + 1] - 1]
+                                    local t = S[base + C[pc + 1]]
                                     top = top + 1
                                     S[top] = t[K[C[pc + 2]]]
                                     pc = pc + 8
                                 elseif op == 91 then
-                                    local t = S[base + C[pc + 1] - 1]
-                                    local k = S[base + C[pc + 2] - 1]
-                                    t[k] = S[base + C[pc + 3] - 1]
+                                    local t = S[base + C[pc + 1]]
+                                    local k = S[base + C[pc + 2]]
+                                    t[k] = S[base + C[pc + 3]]
                                     pc = pc + 24
                                 elseif op == 92 then
-                                    local t = S[base + C[pc + 1] - 1]
-                                    local k = S[base + C[pc + 2] - 1]
+                                    local t = S[base + C[pc + 1]]
+                                    local k = S[base + C[pc + 2]]
                                     t[k] = K[C[pc + 3]]
                                     pc = pc + 24
                                 else
@@ -1392,11 +1396,11 @@ run_closure = function(fn, trace, ...)
                             else
                                 if op < 102 then
                                     if op == 93 then
-                                        local t = S[base + C[pc + 1] - 1]
-                                        t[K[C[pc + 2]]] = S[base + C[pc + 3] - 1]
+                                        local t = S[base + C[pc + 1]]
+                                        t[K[C[pc + 2]]] = S[base + C[pc + 3]]
                                         pc = pc + 16
                                     elseif op == 94 then
-                                        local t = S[base + C[pc + 1] - 1]
+                                        local t = S[base + C[pc + 1]]
                                         t[K[C[pc + 2]]] = K[C[pc + 3]]
                                         pc = pc + 16
                                     elseif op == 95 then
@@ -1405,7 +1409,7 @@ run_closure = function(fn, trace, ...)
                                         -- every argument onto the stack.
                                         local f = e[K[C[pc + 1]]]
                                         local kd = C[pc + 2]
-                                        local k = (kd > 0) and S[base + kd - 1] or K[-kd]
+                                        local k = (kd > 0) and S[base + kd] or K[-kd]
                                         local nres = C[pc + 3]
                                         local nv = va and va.n or 0
                                         if select and f == select then
@@ -1453,7 +1457,7 @@ run_closure = function(fn, trace, ...)
                                             -- original MARK/VARARG/CALLD stack.
                                             top = top + 1
                                             S[top] = f
-                                            S[base + C[pc + 5] - 1] = top
+                                            S[base + C[pc + 5]] = top
                                             top = top + 1
                                             S[top] = k
                                             for j = 1, nv do
@@ -1469,7 +1473,7 @@ run_closure = function(fn, trace, ...)
                                         local kind = C[pc + 1]
                                         local f
                                         if kind == 1 then
-                                            f = S[base + C[pc + 2] - 1]
+                                            f = S[base + C[pc + 2]]
                                         elseif kind == 2 then
                                             f = U[C[pc + 2] + 4].v
                                         else
@@ -1477,18 +1481,18 @@ run_closure = function(fn, trace, ...)
                                         end
                                         top = top + 1
                                         S[top] = f
-                                        S[base + C[pc + 3] - 1] = top
+                                        S[base + C[pc + 3]] = top
                                         pc = pc + 8
                                     elseif op == 97 then
                                         -- dest = src * k1 + k2 (float update).
-                                        local src = base + C[pc + 2] - 1
-                                        S[base + C[pc + 1] - 1] =
+                                        local src = base + C[pc + 2]
+                                        S[base + C[pc + 1]] =
                                             S[src] * K[C[pc + 3]] + K[C[pc + 4]]
                                         pc = pc + 24
                                     elseif op == 98 then
                                         -- `t1[k1] <cmp> t2[k2]`, branch form.
-                                        local a = S[base + C[pc + 1] - 1]
-                                        local b = S[base + C[pc + 4] - 1]
+                                        local a = S[base + C[pc + 1]]
+                                        local b = S[base + C[pc + 4]]
                                         local va = a[K[C[pc + 2]]]
                                         local vb = b[K[C[pc + 5]]]
                                         local cop = C[pc + 6]
@@ -1506,8 +1510,8 @@ run_closure = function(fn, trace, ...)
                                         end
                                     elseif op == 99 then
                                         -- `t1[k1] <cmp> t2[k2]`, value form.
-                                        local a = S[base + C[pc + 1] - 1]
-                                        local b = S[base + C[pc + 4] - 1]
+                                        local a = S[base + C[pc + 1]]
+                                        local b = S[base + C[pc + 4]]
                                         local va = a[K[C[pc + 2]]]
                                         local vb = b[K[C[pc + 5]]]
                                         local cop = C[pc + 6]
@@ -1523,24 +1527,24 @@ run_closure = function(fn, trace, ...)
                                         pc = pc + 20
                                     elseif op == 100 then
                                         -- `t[k] = (t[k] or k0) + k1`
-                                        local t = S[base + C[pc + 1] - 1]
-                                        S[base + C[pc + 3] - 1] =
-                                            S[base + C[pc + 2] - 1]
-                                        S[base + C[pc + 4] - 1] = t
-                                        local tt = S[base + C[pc + 4] - 1]
-                                        local kk = S[base + C[pc + 3] - 1]
+                                        local t = S[base + C[pc + 1]]
+                                        S[base + C[pc + 3]] =
+                                            S[base + C[pc + 2]]
+                                        S[base + C[pc + 4]] = t
+                                        local tt = S[base + C[pc + 4]]
+                                        local kk = S[base + C[pc + 3]]
                                         local old = tt[kk]
                                         if not old then old = K[C[pc + 5]] end
                                         tt[kk] = old + K[C[pc + 6]]
                                         pc = pc + 48
                                     elseif op == 101 then
                                         -- `t[k] or k0`, staged for a store
-                                        local t = S[base + C[pc + 1] - 1]
-                                        S[base + C[pc + 3] - 1] =
-                                            S[base + C[pc + 2] - 1]
-                                        S[base + C[pc + 4] - 1] = t
-                                        local tt = S[base + C[pc + 1] - 1]
-                                        local kk = S[base + C[pc + 2] - 1]
+                                        local t = S[base + C[pc + 1]]
+                                        S[base + C[pc + 3]] =
+                                            S[base + C[pc + 2]]
+                                        S[base + C[pc + 4]] = t
+                                        local tt = S[base + C[pc + 1]]
+                                        local kk = S[base + C[pc + 2]]
                                         local v = tt[kk]
                                         if not v then v = K[C[pc + 5]] end
                                         top = top + 1
@@ -1551,26 +1555,26 @@ run_closure = function(fn, trace, ...)
                                     end
                                 else
                                     if op == 102 then
-                                        if not S[base + C[pc + 1] - 1] then
+                                        if not S[base + C[pc + 1]] then
                                             pc = C[pc + 2]
                                         else
                                             pc = pc + 8
                                         end
                                     elseif op == 103 then
-                                        if S[base + C[pc + 1] - 1] == nil then
+                                        if S[base + C[pc + 1]] == nil then
                                             pc = C[pc + 2]
                                         else
                                             pc = pc + (C[pc + 3] > 0 and C[pc + 3] or 8)
                                         end
                                     elseif op == 110 then
-                                        local r = base + C[pc + 1] - 1
+                                        local r = base + C[pc + 1]
                                         local step = S[r + 2]
                                         local limit = S[r + 1]
                                         local idx = S[r] + step
                                         if (step > 0 and idx <= limit) or
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
-                                            S[base + C[pc + 2] - 1] = idx
+                                            S[base + C[pc + 2]] = idx
                                             pc = C[pc + 3]
                                         else
                                             pc = pc + 4
@@ -1578,31 +1582,31 @@ run_closure = function(fn, trace, ...)
                                     elseif op == 104 then
                                         -- `a:m(...)`: push the method and the
                                         -- receiver, then record the call slot.
-                                        local t = S[base + C[pc + 1] - 1]
+                                        local t = S[base + C[pc + 1]]
                                         top = top + 1
                                         S[top] = t[K[C[pc + 2]]]
                                         top = top + 1
                                         S[top] = t
-                                        S[base + C[pc + 3] - 1] = top - 1
+                                        S[base + C[pc + 3]] = top - 1
                                         pc = pc + 12
                                     elseif op == 105 then
                                         -- `t[k](...)`: push t[k] and record the
                                         -- call slot. B is +reg or -constant.
-                                        local t = S[base + C[pc + 1] - 1]
+                                        local t = S[base + C[pc + 1]]
                                         local kd = C[pc + 2]
-                                        local k = (kd > 0) and S[base + kd - 1]
+                                        local k = (kd > 0) and S[base + kd]
                                                      or K[-kd]
                                         top = top + 1
                                         S[top] = t[k]
-                                        S[base + C[pc + 3] - 1] = top
+                                        S[base + C[pc + 3]] = top
                                         pc = pc + 16
                                     elseif op == 106 then
                                         -- `self.f = self.f <op> x`
-                                        local t = S[base + C[pc + 1] - 1]
+                                        local t = S[base + C[pc + 1]]
                                         local k = K[C[pc + 2]]
                                         local v = t[k]
                                         local od = C[pc + 3]
-                                        local y = (od > 0) and S[base + od - 1]
+                                        local y = (od > 0) and S[base + od]
                                                     or K[-od]
                                         local kind = C[pc + 4]
                                         if kind == 13 then v = v + y
@@ -1630,10 +1634,10 @@ run_closure = function(fn, trace, ...)
                                         pc = pc + 16
                                     elseif op == 108 then
                                         -- `t[k] <cmp> r`, branch form
-                                        local t = S[base + C[pc + 1] - 1]
+                                        local t = S[base + C[pc + 1]]
                                         local a = t[K[C[pc + 2]]]
                                         local od = C[pc + 4]
-                                        local b = (od > 0) and S[base + od - 1]
+                                        local b = (od > 0) and S[base + od]
                                                     or K[-od]
                                         local cop = C[pc + 5]
                                         local v
@@ -1658,31 +1662,31 @@ run_closure = function(fn, trace, ...)
                         if op < 119 then
                             if op < 114 then
                                 if op == 111 then
-                                    local r = base + C[pc + 1] - 1
+                                    local r = base + C[pc + 1]
                                     local step = S[r + 2]
                                     local limit = S[r + 1]
                                     local idx = S[r] + step
                                     if (step > 0 and idx <= limit) or
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
-                                        S[base + C[pc + 2] - 1] = { v = idx }
+                                        S[base + C[pc + 2]] = { v = idx }
                                         pc = C[pc + 3]
                                     else
                                         pc = pc + 4
                                     end
                                 elseif op == 112 then
-                                    local r = base + C[pc + 1] - 1
+                                    local r = base + C[pc + 1]
                                     local step = S[r + 2]
                                     local limit = S[r + 1]
                                     local idx = S[r] + step
                                     if (step > 0 and idx <= limit) or
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
-                                        S[base + C[pc + 2] - 1] = idx
+                                        S[base + C[pc + 2]] = idx
                                         local b = C[pc + 3]
                                         trace[1] = b
-                                        local a = base + C[b + 1] - 1
-                                        local b2 = base + C[b + 2] - 1
+                                        local a = base + C[b + 1]
+                                        local b2 = base + C[b + 2]
                                         S[a] = S[a] + S[b2]
                                         local nxt = b + 16
                                         if nxt ~= pc then pc = nxt end
@@ -1690,17 +1694,17 @@ run_closure = function(fn, trace, ...)
                                         pc = pc + 4
                                     end
                                 elseif op == 113 then
-                                    local r = base + C[pc + 1] - 1
+                                    local r = base + C[pc + 1]
                                     local step = S[r + 2]
                                     local limit = S[r + 1]
                                     local idx = S[r] + step
                                     if (step > 0 and idx <= limit) or
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
-                                        S[base + C[pc + 2] - 1] = idx
+                                        S[base + C[pc + 2]] = idx
                                         local b = C[pc + 3]
                                         trace[1] = b
-                                        local a = base + C[b + 1] - 1
+                                        local a = base + C[b + 1]
                                         S[a] = S[a] + K[C[b + 2]]
                                         local nxt = b + 16
                                         if nxt ~= pc then pc = nxt end
@@ -1713,19 +1717,19 @@ run_closure = function(fn, trace, ...)
                             else
                                 if op < 116 then
                                     if op == 114 then
-                                        local r = base + C[pc + 1] - 1
+                                        local r = base + C[pc + 1]
                                         local step = S[r + 2]
                                         local limit = S[r + 1]
                                         local idx = S[r] + step
                                         if (step > 0 and idx <= limit) or
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
-                                            S[base + C[pc + 2] - 1] = idx
+                                            S[base + C[pc + 2]] = idx
                                             local b = C[pc + 3]
                                             trace[1] = b
-                                            local a = base + C[b + 1] - 1
-                                            local t = S[base + C[b + 2] - 1]
-                                            local k = S[base + C[b + 3] - 1]
+                                            local a = base + C[b + 1]
+                                            local t = S[base + C[b + 2]]
+                                            local k = S[base + C[b + 3]]
                                             S[a] = S[a] + t[k]
                                             local nxt = b + 24
                                             if nxt ~= pc then pc = nxt end
@@ -1733,19 +1737,19 @@ run_closure = function(fn, trace, ...)
                                             pc = pc + 4
                                         end
                                     elseif op == 115 then
-                                        local r = base + C[pc + 1] - 1
+                                        local r = base + C[pc + 1]
                                         local step = S[r + 2]
                                         local limit = S[r + 1]
                                         local idx = S[r] + step
                                         if (step > 0 and idx <= limit) or
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
-                                            S[base + C[pc + 2] - 1] = idx
+                                            S[base + C[pc + 2]] = idx
                                             local b = C[pc + 3]
                                             trace[1] = b
-                                            local t = S[base + C[b + 1] - 1]
-                                            local k = S[base + C[b + 2] - 1]
-                                            t[k] = S[base + C[b + 3] - 1]
+                                            local t = S[base + C[b + 1]]
+                                            local k = S[base + C[b + 2]]
+                                            t[k] = S[base + C[b + 3]]
                                             local nxt = b + 24
                                             if nxt ~= pc then pc = nxt end
                                         else
@@ -1756,18 +1760,18 @@ run_closure = function(fn, trace, ...)
                                     end
                                 else
                                     if op == 116 then
-                                        local r = base + C[pc + 1] - 1
+                                        local r = base + C[pc + 1]
                                         local step = S[r + 2]
                                         local limit = S[r + 1]
                                         local idx = S[r] + step
                                         if (step > 0 and idx <= limit) or
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
-                                            S[base + C[pc + 2] - 1] = idx
+                                            S[base + C[pc + 2]] = idx
                                             local b = C[pc + 3]
                                             trace[1] = b
-                                            local t = S[base + C[b + 1] - 1]
-                                            local k = S[base + C[b + 2] - 1]
+                                            local t = S[base + C[b + 1]]
+                                            local k = S[base + C[b + 2]]
                                             t[k] = K[C[b + 3]]
                                             local nxt = b + 24
                                             if nxt ~= pc then pc = nxt end
@@ -1775,18 +1779,18 @@ run_closure = function(fn, trace, ...)
                                             pc = pc + 4
                                         end
                                     elseif op == 117 then
-                                        local r = base + C[pc + 1] - 1
+                                        local r = base + C[pc + 1]
                                         local step = S[r + 2]
                                         local limit = S[r + 1]
                                         local idx = S[r] + step
                                         if (step > 0 and idx <= limit) or
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
-                                            S[base + C[pc + 2] - 1] = idx
+                                            S[base + C[pc + 2]] = idx
                                             local b = C[pc + 3]
                                             trace[1] = b
-                                            local a = base + C[b + 1] - 1
-                                            local b2 = base + C[b + 2] - 1
+                                            local a = base + C[b + 1]
+                                            local b2 = base + C[b + 2]
                                             S[a] = S[a] - S[b2]
                                             local nxt = b + 16
                                             if nxt ~= pc then pc = nxt end
@@ -1794,17 +1798,17 @@ run_closure = function(fn, trace, ...)
                                             pc = pc + 4
                                         end
                                     elseif op == 118 then
-                                        local r = base + C[pc + 1] - 1
+                                        local r = base + C[pc + 1]
                                         local step = S[r + 2]
                                         local limit = S[r + 1]
                                         local idx = S[r] + step
                                         if (step > 0 and idx <= limit) or
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
-                                            S[base + C[pc + 2] - 1] = idx
+                                            S[base + C[pc + 2]] = idx
                                             local b = C[pc + 3]
                                             trace[1] = b
-                                            local a = base + C[b + 1] - 1
+                                            local a = base + C[b + 1]
                                             S[a] = S[a] - K[C[b + 2]]
                                             local nxt = b + 16
                                             if nxt ~= pc then pc = nxt end
@@ -1819,14 +1823,14 @@ run_closure = function(fn, trace, ...)
                         else
                             if op < 135 then
                                 if op == 119 then
-                                    local v = S[base + C[pc + 1] - 1] % K[C[pc + 2]]
+                                    local v = S[base + C[pc + 1]] % K[C[pc + 2]]
                                     if v == K[C[pc + 3]] then
                                         pc = pc + 24
                                     else
                                         pc = C[pc + 14]
                                     end
                                 elseif op == 132 then
-                                    local r = base + C[pc + 1] - 1
+                                    local r = base + C[pc + 1]
                                     local f = S[r]
                                     if f == ipairs_iter then
                                         local idx = S[r + 2] + 1
@@ -1880,7 +1884,7 @@ run_closure = function(fn, trace, ...)
                                         pc = pc + 4
                                     end
                                 elseif op == 133 then
-                                    local r = base + C[pc + 1] - 1
+                                    local r = base + C[pc + 1]
                                     local f = S[r]
                                     if f == ipairs_iter then
                                         local idx = S[r + 2] + 1
@@ -1928,7 +1932,7 @@ run_closure = function(fn, trace, ...)
                                         pc = pc + 4
                                     end
                                 elseif op == 134 then
-                                    S[base + C[pc + 1] - 1] = {}
+                                    S[base + C[pc + 1]] = {}
                                     pc = pc + 8
                                 else
                                     error("bad fused bytecode", 0)
@@ -1936,11 +1940,11 @@ run_closure = function(fn, trace, ...)
                             else
                                 if op < 137 then
                                     if op == 135 then
-                                        local t = S[base + C[pc + 1] - 1]
-                                        t[C[pc + 2]] = S[base + C[pc + 3] - 1]
+                                        local t = S[base + C[pc + 1]]
+                                        t[C[pc + 2]] = S[base + C[pc + 3]]
                                         pc = pc + 12
                                     elseif op == 136 then
-                                        local t = S[base + C[pc + 1] - 1]
+                                        local t = S[base + C[pc + 1]]
                                         t[C[pc + 2]] = K[C[pc + 3]]
                                         pc = pc + 12
                                     else
@@ -1948,13 +1952,13 @@ run_closure = function(fn, trace, ...)
                                     end
                                 else
                                     if op == 137 then
-                                        local t = S[base + C[pc + 1] - 1]
-                                        t[C[pc + 2]] = S[base + C[pc + 3] - 1] + K[C[pc + 9]]
+                                        local t = S[base + C[pc + 1]]
+                                        t[C[pc + 2]] = S[base + C[pc + 3]] + K[C[pc + 9]]
                                         pc = pc + 20
                                     elseif op == 138 then
-                                        local t = { [K[C[pc + 1]]] = S[base + C[pc + 2] - 1] }
+                                        local t = { [K[C[pc + 1]]] = S[base + C[pc + 2]] }
                                         if C[pc + 3] > 0 then
-                                            S[base + C[pc + 3] - 1] = t
+                                            S[base + C[pc + 3]] = t
                                             pc = pc + 24
                                         else
                                             top = top + 1
@@ -1964,7 +1968,7 @@ run_closure = function(fn, trace, ...)
                                     elseif op == 139 then
                                         local t = { [K[C[pc + 1]]] = K[C[pc + 2]] }
                                         if C[pc + 3] > 0 then
-                                            S[base + C[pc + 3] - 1] = t
+                                            S[base + C[pc + 3]] = t
                                             pc = pc + 24
                                         else
                                             top = top + 1
@@ -1985,19 +1989,19 @@ run_closure = function(fn, trace, ...)
                         if op < 147 then
                             if op < 143 then
                                 if op == 140 then
-                                    local t = S[base + C[pc + 1] - 1]
-                                    local k = S[base + C[pc + 2] - 1]
-                                    t[k] = { [K[C[pc + 25]]] = S[base + C[pc + 3] - 1] }
+                                    local t = S[base + C[pc + 1]]
+                                    local k = S[base + C[pc + 2]]
+                                    t[k] = { [K[C[pc + 25]]] = S[base + C[pc + 3]] }
                                     local adv = C[pc + 4]
                                     if adv == 44 then
-                                        local cs = base + C[pc + 37] - 1
+                                        local cs = base + C[pc + 37]
                                         for i = 0, C[pc + 38] - 1 do
                                             S[cs + i] = nil
                                         end
                                     end
                                     pc = pc + adv
                                 elseif op == 141 then
-                                    local v = S[base + C[pc + 2] - 1]
+                                    local v = S[base + C[pc + 2]]
                                     local t = {
                                         v,
                                         v + K[C[pc + 29]],
@@ -2005,15 +2009,15 @@ run_closure = function(fn, trace, ...)
                                     }
                                     local c = C[pc + 3]
                                     if c > 0 then
-                                        local sreg = base + c - 1
+                                        local sreg = base + c
                                         S[sreg] = S[sreg] + t[K[C[pc + 77]]]
                                         pc = pc + 96
                                     else
-                                        S[base + C[pc + 1] - 1] = t
+                                        S[base + C[pc + 1]] = t
                                         pc = pc + 72
                                     end
                                 elseif op == 142 then
-                                    local v = S[base + C[pc + 1] - 1] % S[base + C[pc + 2] - 1]
+                                    local v = S[base + C[pc + 1]] % S[base + C[pc + 2]]
                                     if v == K[C[pc + 3]] then
                                         pc = pc + 24
                                     else
@@ -2024,9 +2028,9 @@ run_closure = function(fn, trace, ...)
                                 end
                             else
                                 if op == 143 then
-                                    local dest = base + C[pc + 1] - 1
-                                    local a = S[base + C[pc + 2] - 1]
-                                    local b = S[base + C[pc + 3] - 1]
+                                    local dest = base + C[pc + 1]
+                                    local a = S[base + C[pc + 2]]
+                                    local b = S[base + C[pc + 3]]
                                     local bop = C[pc + 12]
                                     if bop == 13 then
                                         if type(a) == "number" and type(b) == "number" then
@@ -2083,7 +2087,7 @@ run_closure = function(fn, trace, ...)
                                                 K = cp.consts
                                                 U = mci
                                                 e = mci[2]
-                                                base = fpos
+                                                base = fpos - 1
                                                 maxreg = cmax
                                                 va = nil
                                                 pc = cp.entry or 1
@@ -2104,20 +2108,20 @@ run_closure = function(fn, trace, ...)
                                         pc = pc + 24
                                     end
                                 elseif op == 144 then
-                                    S[base + C[pc + 1] - 1] = (C[pc + 2] == 1)
+                                    S[base + C[pc + 1]] = (C[pc + 2] == 1)
                                     pc = pc + 8
                                 elseif op == 145 then
-                                    local r = base + C[pc + 1] - 1
+                                    local r = base + C[pc + 1]
                                     local step = S[r + 2]
                                     local limit = S[r + 1]
                                     local idx = S[r] + step
                                     if (step > 0 and idx <= limit) or
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
-                                        S[base + C[pc + 2] - 1] = idx
+                                        S[base + C[pc + 2]] = idx
                                         local b = C[pc + 3]
                                         trace[1] = b
-                                        local v = S[base + C[b + 1] - 1] % S[base + C[b + 2] - 1]
+                                        local v = S[base + C[b + 1]] % S[base + C[b + 2]]
                                         if v == K[C[b + 3]] then
                                             pc = b + 24
                                         else
@@ -2128,22 +2132,22 @@ run_closure = function(fn, trace, ...)
                                         pc = pc + 4
                                     end
                                 elseif op == 146 then
-                                    local r = base + C[pc + 1] - 1
+                                    local r = base + C[pc + 1]
                                     local step = S[r + 2]
                                     local limit = S[r + 1]
                                     local idx = S[r] + step
                                     if (step > 0 and idx <= limit) or
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
-                                        S[base + C[pc + 2] - 1] = idx
+                                        S[base + C[pc + 2]] = idx
                                         local b = C[pc + 3]
                                         trace[1] = b
-                                        local t = S[base + C[b + 1] - 1]
-                                        local k = S[base + C[b + 2] - 1]
-                                        t[k] = { [K[C[b + 25]]] = S[base + C[b + 3] - 1] }
+                                        local t = S[base + C[b + 1]]
+                                        local k = S[base + C[b + 2]]
+                                        t[k] = { [K[C[b + 25]]] = S[base + C[b + 3]] }
                                         local adv = C[b + 4]
                                         if adv == 44 then
-                                            local cs = base + C[b + 37] - 1
+                                            local cs = base + C[b + 37]
                                             for i = 0, C[b + 38] - 1 do
                                                 S[cs + i] = nil
                                             end
@@ -2161,8 +2165,8 @@ run_closure = function(fn, trace, ...)
                             if op < 150 then
                                 if op == 147 then
                                     local cop = C[pc + 4]
-                                    local a = S[base + C[pc + 1] - 1]
-                                    local b = S[base + C[pc + 2] - 1]
+                                    local a = S[base + C[pc + 1]]
+                                    local b = S[base + C[pc + 2]]
                                     local v
                                     if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
                                     elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
@@ -2179,7 +2183,7 @@ run_closure = function(fn, trace, ...)
                                     end
                                 elseif op == 148 then
                                     local cop = C[pc + 4]
-                                    local a = S[base + C[pc + 1] - 1]
+                                    local a = S[base + C[pc + 1]]
                                     local b = K[C[pc + 2]]
                                     local v
                                     if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
@@ -2197,8 +2201,8 @@ run_closure = function(fn, trace, ...)
                                     end
                                 elseif op == 149 then
                                     local cop = C[pc + 4]
-                                    local a = S[base + C[pc + 1] - 1]
-                                    local b = S[base + C[pc + 2] - 1]
+                                    local a = S[base + C[pc + 1]]
+                                    local b = S[base + C[pc + 2]]
                                     local v
                                     if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
                                     elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
@@ -2220,7 +2224,7 @@ run_closure = function(fn, trace, ...)
                                 if op < 152 then
                                     if op == 150 then
                                         local cop = C[pc + 4]
-                                        local a = S[base + C[pc + 1] - 1]
+                                        local a = S[base + C[pc + 1]]
                                         local b = K[C[pc + 2]]
                                         local v
                                         if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
@@ -2240,8 +2244,8 @@ run_closure = function(fn, trace, ...)
                                         local cop = C[pc + 4]
                                         local inv = cop < 0
                                         if inv then cop = -cop end
-                                        local a = S[base + C[pc + 1] - 1]
-                                        local b = S[base + C[pc + 2] - 1]
+                                        local a = S[base + C[pc + 1]]
+                                        local b = S[base + C[pc + 2]]
                                         local v
                                         if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
                                         elseif cop == 26 then if type(a) == "number" and type(b) == "number" then v = a <= b else v = compare_op(26, a, b) end
@@ -2263,7 +2267,7 @@ run_closure = function(fn, trace, ...)
                                         local cop = C[pc + 4]
                                         local inv = cop < 0
                                         if inv then cop = -cop end
-                                        local a = S[base + C[pc + 1] - 1]
+                                        local a = S[base + C[pc + 1]]
                                         local b = K[C[pc + 2]]
                                         local v
                                         if cop == 25 then if type(a) == "number" and type(b) == "number" then v = a < b else v = compare_op(25, a, b) end
@@ -2297,8 +2301,8 @@ run_closure = function(fn, trace, ...)
                                             pc = pc + 12
                                         end
                                     elseif op == 154 then
-                                        local a = base + C[pc + 1] - 1
-                                        local b = S[base + C[pc + 2] - 1]
+                                        local a = base + C[pc + 1]
+                                        local b = S[base + C[pc + 2]]
                                         local v = S[a]
                                         local k = C[pc + 4]
                                         if k == 13 then v = v + b
@@ -2320,7 +2324,7 @@ run_closure = function(fn, trace, ...)
                         if op < 162 then
                             if op < 158 then
                                 if op == 155 then
-                                    local a = base + C[pc + 1] - 1
+                                    local a = base + C[pc + 1]
                                     local b = K[C[pc + 2]]
                                     local v = S[a]
                                     local k = C[pc + 4]
@@ -2334,8 +2338,8 @@ run_closure = function(fn, trace, ...)
                                     S[a] = v
                                     pc = pc + 16
                                 elseif op == 156 then
-                                    local a = base + C[pc + 1] - 1
-                                    local b = S[base + C[pc + 2] - 1][S[base + C[pc + 3] - 1]]
+                                    local a = base + C[pc + 1]
+                                    local b = S[base + C[pc + 2]][S[base + C[pc + 3]]]
                                     local v = S[a]
                                     local k = C[pc + 4]
                                     if k == 13 then v = v + b
@@ -2348,8 +2352,8 @@ run_closure = function(fn, trace, ...)
                                     S[a] = v
                                     pc = pc + 24
                                 elseif op == 157 then
-                                    local a = base + C[pc + 1] - 1
-                                    local b = base + C[pc + 2] - 1
+                                    local a = base + C[pc + 1]
+                                    local b = base + C[pc + 2]
                                     local t = S[a]
                                     S[a] = S[b]
                                     S[b] = t
@@ -2359,29 +2363,29 @@ run_closure = function(fn, trace, ...)
                                 end
                             else
                                 if op == 158 then
-                                    local a = base + C[pc + 1] - 1
-                                    local b = base + C[pc + 2] - 1
+                                    local a = base + C[pc + 1]
+                                    local b = base + C[pc + 2]
                                     S[a] = (S[a] + S[b]) % K[C[pc + 3]]
                                     pc = pc + 24
                                 elseif op == 159 then
-                                    local t = S[base + C[pc + 1] - 1]
-                                    local k = S[base + C[pc + 2] - 1] % K[C[pc + 3]]
-                                    t[k] = S[base + C[pc + 4] - 1]
+                                    local t = S[base + C[pc + 1]]
+                                    local k = S[base + C[pc + 2]] % K[C[pc + 3]]
+                                    t[k] = S[base + C[pc + 4]]
                                     pc = pc + 32
                                 elseif op == 160 then
-                                    local cellreg = base + C[pc + 1] - 1
+                                    local cellreg = base + C[pc + 1]
                                     local cp = p.protos[C[pc + 4]]
                                     local ud = cp.updesc
                                     local nup = #ud
                                     local cell
                                     local d1 = ud[1]
                                     local merged = nup == 1 and d1.instack == 1 and
-                                                   base + d1.idx - 1 == cellreg
+                                                   base + d1.idx == cellreg
                                     if merged then
-                                        cell = { v = S[base + C[pc + 2] - 1], cp, e, false, true }
+                                        cell = { v = S[base + C[pc + 2]], cp, e, false, true }
                                         cell[5] = cell
                                     else
-                                        cell = { v = S[base + C[pc + 2] - 1] }
+                                        cell = { v = S[base + C[pc + 2]] }
                                     end
                                     S[cellreg] = cell
                                     local ups
@@ -2392,31 +2396,31 @@ run_closure = function(fn, trace, ...)
                                         for j = 1, nup do
                                             local d = ud[j]
                                             if d.instack == 1 then
-                                                ups[j + 4] = S[base + d.idx - 1]
+                                                ups[j + 4] = S[base + d.idx]
                                             else
                                                 ups[j + 4] = U[d.idx + 4]
                                             end
                                         end
                                     end
-                                    S[base + C[pc + 3] - 1] = make_closure(cp, ups, e, false)
+                                    S[base + C[pc + 3]] = make_closure(cp, ups, e, false)
                                     pc = pc + 20
                                 elseif op == 161 then
-                                    local cellreg = base + C[pc + 1] - 1
+                                    local cellreg = base + C[pc + 1]
                                     local cp = p.protos[C[pc + 4]]
                                     local ud = cp.updesc
                                     local nup = #ud
                                     local cell
                                     local d1 = ud[1]
                                     local merged = nup == 1 and d1.instack == 1 and
-                                                   base + d1.idx - 1 == cellreg
+                                                   base + d1.idx == cellreg
                                     if merged then
                                         -- The whole closure captures nothing but this very cell, so
                                         -- the closure record can double as the cell: one table
                                         -- instead of two, and the upvalue slot points back at it.
-                                        cell = { v = S[base + C[pc + 2] - 1], cp, e, false, true }
+                                        cell = { v = S[base + C[pc + 2]], cp, e, false, true }
                                         cell[5] = cell
                                     else
-                                        cell = { v = S[base + C[pc + 2] - 1] }
+                                        cell = { v = S[base + C[pc + 2]] }
                                     end
                                     S[cellreg] = cell
                                     local ups
@@ -2427,13 +2431,13 @@ run_closure = function(fn, trace, ...)
                                         for j = 1, nup do
                                             local d = ud[j]
                                             if d.instack == 1 then
-                                                ups[j + 4] = S[base + d.idx - 1]
+                                                ups[j + 4] = S[base + d.idx]
                                             else
                                                 ups[j + 4] = U[d.idx + 4]
                                             end
                                         end
                                     end
-                                    local t = S[base + C[pc + 3] - 1]
+                                    local t = S[base + C[pc + 3]]
                                     t[cell.v] = make_closure(cp, ups, e, false)
                                     pc = pc + 36
                                 else
@@ -2443,18 +2447,18 @@ run_closure = function(fn, trace, ...)
                         else
                             if op < 166 then
                                 if op == 162 then
-                                    local r = base + C[pc + 1] - 1
+                                    local r = base + C[pc + 1]
                                     local step = S[r + 2]
                                     local limit = S[r + 1]
                                     local idx = S[r] + step
                                     if (step > 0 and idx <= limit) or
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
-                                        S[base + C[pc + 2] - 1] = idx
+                                        S[base + C[pc + 2]] = idx
                                         local b = C[pc + 3]
                                         trace[1] = b
-                                        local a = base + C[b + 1] - 1
-                                        local b2 = base + C[b + 2] - 1
+                                        local a = base + C[b + 1]
+                                        local b2 = base + C[b + 2]
                                         local kind = C[b + 4]
                                         if kind == 15 then
                                             S[a] = S[a] * S[b2]
@@ -2473,17 +2477,17 @@ run_closure = function(fn, trace, ...)
                                         pc = pc + 4
                                     end
                                 elseif op == 163 then
-                                    local r = base + C[pc + 1] - 1
+                                    local r = base + C[pc + 1]
                                     local step = S[r + 2]
                                     local limit = S[r + 1]
                                     local idx = S[r] + step
                                     if (step > 0 and idx <= limit) or
                                        (step < 0 and idx >= limit) then
                                         S[r] = idx
-                                        S[base + C[pc + 2] - 1] = idx
+                                        S[base + C[pc + 2]] = idx
                                         local b = C[pc + 3]
                                         trace[1] = b
-                                        local a = base + C[b + 1] - 1
+                                        local a = base + C[b + 1]
                                         local kind = C[b + 4]
                                         if kind == 15 then
                                             S[a] = S[a] * K[C[b + 2]]
@@ -2504,7 +2508,7 @@ run_closure = function(fn, trace, ...)
                                 elseif op == 164 then
                                     local kind = C[pc + 4]
                                     local x = K[C[pc + 1]]
-                                    local y = S[base + C[pc + 2] - 1]
+                                    local y = S[base + C[pc + 2]]
                                     top = top + 1
                                     if kind == 13 then S[top] = x + y                elseif kind == 14 then S[top] = x - y
                                     elseif kind == 15 then S[top] = x * y
@@ -2516,7 +2520,7 @@ run_closure = function(fn, trace, ...)
                                 elseif op == 165 then
                                     local kind = C[pc + 4]
                                     local x = S[top]
-                                    local y = S[base + C[pc + 1] - 1]
+                                    local y = S[base + C[pc + 1]]
                                     if kind == 13 then S[top] = x + y                elseif kind == 14 then S[top] = x - y
                                     elseif kind == 15 then S[top] = x * y
                                     elseif kind == 16 then S[top] = x / y
@@ -2542,9 +2546,9 @@ run_closure = function(fn, trace, ...)
                                         pc = pc + 8
                                     elseif op == 167 then
                                         local kind = C[pc + 4]
-                                        local x = S[base + C[pc + 2] - 1]
-                                        local y = S[base + C[pc + 3] - 1]
-                                        local d = base + C[pc + 1] - 1
+                                        local x = S[base + C[pc + 2]]
+                                        local y = S[base + C[pc + 3]]
+                                        local d = base + C[pc + 1]
                                         if kind == 13 then S[d] = x + y
                                         elseif kind == 14 then S[d] = x - y
                                         elseif kind == 15 then S[d] = x * y
@@ -2559,9 +2563,9 @@ run_closure = function(fn, trace, ...)
                                 else
                                     if op == 168 then
                                         local kind = C[pc + 4]
-                                        local x = S[base + C[pc + 2] - 1]
+                                        local x = S[base + C[pc + 2]]
                                         local y = K[C[pc + 3]]
-                                        local d = base + C[pc + 1] - 1
+                                        local d = base + C[pc + 1]
                                         if kind == 13 then S[d] = x + y
                                         elseif kind == 14 then S[d] = x - y
                                         elseif kind == 15 then S[d] = x * y
@@ -2571,12 +2575,12 @@ run_closure = function(fn, trace, ...)
                                         else S[d] = x .. y end
                                         pc = pc + 16
                                     elseif op == 169 then
-                                        local a = S[base + C[pc + 1] - 1]
-                                        local b = S[base + C[pc + 2] - 1]
+                                        local a = S[base + C[pc + 1]]
+                                        local b = S[base + C[pc + 2]]
                                         if cmp_lt(a, b) then pc = C[pc + 3] else pc = pc + 4 end
                                     elseif op == 170 then
-                                        local a = S[base + C[pc + 1] - 1]
-                                        local b = S[base + C[pc + 2] - 1]
+                                        local a = S[base + C[pc + 1]]
+                                        local b = S[base + C[pc + 2]]
                                         if cmp_le(a, b) then pc = C[pc + 3] else pc = pc + 4 end
                                     else
                                         error("bad fused bytecode", 0)
@@ -2590,35 +2594,35 @@ run_closure = function(fn, trace, ...)
                         if op < 178 then
                             if op < 174 then
                                 if op == 171 then
-                                    local a = S[base + C[pc + 1] - 1]
-                                    local b = S[base + C[pc + 2] - 1]
+                                    local a = S[base + C[pc + 1]]
+                                    local b = S[base + C[pc + 2]]
                                     if cmp_gt(a, b) then pc = C[pc + 3] else pc = pc + 4 end
                                 elseif op == 172 then
-                                    local a = S[base + C[pc + 1] - 1]
-                                    local b = S[base + C[pc + 2] - 1]
+                                    local a = S[base + C[pc + 1]]
+                                    local b = S[base + C[pc + 2]]
                                     if cmp_ge(a, b) then pc = C[pc + 3] else pc = pc + 4 end
                                 elseif op == 173 then
-                                    local a = S[base + C[pc + 1] - 1]
-                                    local b = S[base + C[pc + 2] - 1]
+                                    local a = S[base + C[pc + 1]]
+                                    local b = S[base + C[pc + 2]]
                                     if a == b then pc = C[pc + 3] else pc = pc + 4 end
                                 else
                                     error("bad fused bytecode", 0)
                                 end
                             else
                                 if op == 174 then
-                                    local a = S[base + C[pc + 1] - 1]
-                                    local b = S[base + C[pc + 2] - 1]
+                                    local a = S[base + C[pc + 1]]
+                                    local b = S[base + C[pc + 2]]
                                     if a ~= b then pc = C[pc + 3] else pc = pc + 4 end
                                 elseif op == 175 then
-                                    local a = S[base + C[pc + 1] - 1]
+                                    local a = S[base + C[pc + 1]]
                                     local b = K[C[pc + 2]]
                                     if cmp_lt(a, b) then pc = C[pc + 3] else pc = pc + 4 end
                                 elseif op == 176 then
-                                    local a = S[base + C[pc + 1] - 1]
+                                    local a = S[base + C[pc + 1]]
                                     local b = K[C[pc + 2]]
                                     if cmp_le(a, b) then pc = C[pc + 3] else pc = pc + 4 end
                                 elseif op == 177 then
-                                    local a = S[base + C[pc + 1] - 1]
+                                    local a = S[base + C[pc + 1]]
                                     local b = K[C[pc + 2]]
                                     if cmp_gt(a, b) then pc = C[pc + 3] else pc = pc + 4 end
                                 else
@@ -2628,22 +2632,22 @@ run_closure = function(fn, trace, ...)
                         else
                             if op < 182 then
                                 if op == 178 then
-                                    local a = S[base + C[pc + 1] - 1]
+                                    local a = S[base + C[pc + 1]]
                                     local b = K[C[pc + 2]]
                                     if cmp_ge(a, b) then pc = C[pc + 3] else pc = pc + 4 end
                                 elseif op == 179 then
-                                    local a = S[base + C[pc + 1] - 1]
+                                    local a = S[base + C[pc + 1]]
                                     local b = K[C[pc + 2]]
                                     if a == b then pc = C[pc + 3] else pc = pc + 4 end
                                 elseif op == 180 then
-                                    local a = S[base + C[pc + 1] - 1]
+                                    local a = S[base + C[pc + 1]]
                                     local b = K[C[pc + 2]]
                                     if a ~= b then pc = C[pc + 3] else pc = pc + 4 end
                                 elseif op == 181 then
                                     local u = C[pc + 1]
                                     local f = U[u + 4].v
-                                    local a = S[base + C[pc + 2] - 1]
-                                    local b = S[base + C[pc + 3] - 1]
+                                    local a = S[base + C[pc + 2]]
+                                    local b = S[base + C[pc + 3]]
                                     local nres = C[pc + 4]
                                     local fci = closure_info[f]
                                     if fci and not fci[1].isvararg and
@@ -2690,7 +2694,7 @@ run_closure = function(fn, trace, ...)
                                         K = cp.consts
                                         U = fci
                                         e = cenv
-                                        base = fpos
+                                        base = fpos - 1
                                         maxreg = cmax
                                         va = nil
                                         pc = cp.entry or 1
@@ -2703,7 +2707,7 @@ run_closure = function(fn, trace, ...)
                                     else
                                         top = top + 1
                                         S[top] = f
-                                        S[base + C[pc + 5] - 1] = top
+                                        S[base + C[pc + 5]] = top
                                         top = top + 1
                                         S[top] = a
                                         top = top + 1
@@ -2718,7 +2722,7 @@ run_closure = function(fn, trace, ...)
                                     if op == 182 then
                                         local u = C[pc + 1]
                                         local f = U[u + 4].v
-                                        local a = S[base + C[pc + 2] - 1]
+                                        local a = S[base + C[pc + 2]]
                                         local nres = C[pc + 4]
                                         local fci = closure_info[f]
                                         if fci and not fci[1].isvararg and
@@ -2764,7 +2768,7 @@ run_closure = function(fn, trace, ...)
                                             K = cp.consts
                                             U = fci
                                             e = cenv
-                                            base = fpos
+                                            base = fpos - 1
                                             maxreg = cmax
                                             va = nil
                                             pc = cp.entry or 1
@@ -2777,15 +2781,15 @@ run_closure = function(fn, trace, ...)
                                         else
                                             top = top + 1
                                             S[top] = f
-                                            S[base + C[pc + 5] - 1] = top
+                                            S[base + C[pc + 5]] = top
                                             top = top + 1
                                             S[top] = a
                                             pc = pc + 12
                                         end
                                     elseif op == 183 then
-                                        local f = S[base + C[pc + 1] - 1]
-                                        local a = S[base + C[pc + 2] - 1]
-                                        local b = S[base + C[pc + 3] - 1]
+                                        local f = S[base + C[pc + 1]]
+                                        local a = S[base + C[pc + 2]]
+                                        local b = S[base + C[pc + 3]]
                                         local nres = C[pc + 4]
                                         local fci = closure_info[f]
                                         if fci and not fci[1].isvararg and
@@ -2832,7 +2836,7 @@ run_closure = function(fn, trace, ...)
                                             K = cp.consts
                                             U = fci
                                             e = cenv
-                                            base = fpos
+                                            base = fpos - 1
                                             maxreg = cmax
                                             va = nil
                                             pc = cp.entry or 1
@@ -2845,7 +2849,7 @@ run_closure = function(fn, trace, ...)
                                         else
                                             top = top + 1
                                             S[top] = f
-                                            S[base + C[pc + 5] - 1] = top
+                                            S[base + C[pc + 5]] = top
                                             top = top + 1
                                             S[top] = a
                                             top = top + 1
@@ -2857,8 +2861,8 @@ run_closure = function(fn, trace, ...)
                                     end
                                 else
                                     if op == 184 then
-                                        local f = S[base + C[pc + 1] - 1]
-                                        local a = S[base + C[pc + 2] - 1]
+                                        local f = S[base + C[pc + 1]]
+                                        local a = S[base + C[pc + 2]]
                                         local nres = C[pc + 4]
                                         local fci = closure_info[f]
                                         if fci and not fci[1].isvararg and
@@ -2904,7 +2908,7 @@ run_closure = function(fn, trace, ...)
                                             K = cp.consts
                                             U = fci
                                             e = cenv
-                                            base = fpos
+                                            base = fpos - 1
                                             maxreg = cmax
                                             va = nil
                                             pc = cp.entry or 1
@@ -2917,23 +2921,23 @@ run_closure = function(fn, trace, ...)
                                         else
                                             top = top + 1
                                             S[top] = f
-                                            S[base + C[pc + 5] - 1] = top
+                                            S[base + C[pc + 5]] = top
                                             top = top + 1
                                             S[top] = a
                                             pc = pc + 12
                                         end
                                     elseif op == 185 then
-                                        local v = S[base + C[pc + 2] - 1]
-                                        S[base + C[pc + 1] - 1] = {
+                                        local v = S[base + C[pc + 2]]
+                                        S[base + C[pc + 1]] = {
                                             v,
                                             v + K[C[pc + 3]],
                                             v + K[C[pc + 4]],
                                         }
                                         pc = pc + 60
                                     elseif op == 186 then
-                                        local t = S[base + C[pc + 1] - 1]
-                                        local i = S[base + C[pc + 2] - 1]
-                                        local j = S[base + C[pc + 3] - 1]
+                                        local t = S[base + C[pc + 1]]
+                                        local i = S[base + C[pc + 2]]
+                                        local j = S[base + C[pc + 3]]
                                         -- RHS is `t[j], t[i]`: the first value read
                                         -- is t[j]. Reads must keep that order so an
                                         -- `__index` sees the guest's access order.
@@ -2944,7 +2948,7 @@ run_closure = function(fn, trace, ...)
                                         pc = pc + 64
                                     elseif op == 187 then
                                         top = top + 1
-                                        S[top] = S[base + C[pc + 1] - 1] + S[base + C[pc + 2] - 1] + K[C[pc + 3]]
+                                        S[top] = S[base + C[pc + 1]] + S[base + C[pc + 2]] + K[C[pc + 3]]
                                         pc = pc + 20
                                     elseif op == 188 then
                                         local a = S[top - 1]
@@ -2963,7 +2967,7 @@ run_closure = function(fn, trace, ...)
                         if op < 200 then
                             if op < 194 then
                                 if op == 189 then
-                                    S[top] = S[top] + S[base + C[pc + 1] - 1] + K[C[pc + 2]]
+                                    S[top] = S[top] + S[base + C[pc + 1]] + K[C[pc + 2]]
                                     pc = pc + 16
                                 elseif op == 190 then
                                     local res = S[top - 1] / S[top]
@@ -2992,7 +2996,7 @@ run_closure = function(fn, trace, ...)
                                     K = p.consts
                                     U = cur.ups
                                     e = cur.env
-                                    base = cur.base
+                                    base = cur.base - 1
                                     maxreg = p.maxreg
                                     va = cur.va
                                     pc = cur.pc
@@ -3003,7 +3007,7 @@ run_closure = function(fn, trace, ...)
                                     pc = pc + 8
                                 elseif op == 192 then
                                     local x = S[top]
-                                    local y = S[base + C[pc + 1] - 1]
+                                    local y = S[base + C[pc + 1]]
                                     local kind = C[pc + 2]
                                     local v
                                     if kind == 13 then v = x + y
@@ -3019,15 +3023,15 @@ run_closure = function(fn, trace, ...)
                                     top = top - 1
                                     pc = pc + 12
                                 elseif op == 193 then
-                                    local t = S[base + C[pc + 1] - 1]
-                                    local k = S[base + C[pc + 2] - 1]
+                                    local t = S[base + C[pc + 1]]
+                                    local k = S[base + C[pc + 2]]
                                     local xd = C[pc + 4]
                                     local yd = C[pc + 5]
                                     local zd = C[pc + 6]
                                     local x, y, z
-                                    if xd > 0 then x = S[base + xd - 1] else x = U[-xd + 4].v end
-                                    if yd > 0 then y = S[base + yd - 1] else y = U[-yd + 4].v end
-                                    if zd > 0 then z = S[base + zd - 1] else z = U[-zd + 4].v end
+                                    if xd > 0 then x = S[base + xd] else x = U[-xd + 4].v end
+                                    if yd > 0 then y = S[base + yd] else y = U[-yd + 4].v end
+                                    if zd > 0 then z = S[base + zd] else z = U[-zd + 4].v end
                                     local v = x * y * z
                                     if C[pc + 3] == 0 then
                                         t[k] = t[k] - v
@@ -3041,14 +3045,14 @@ run_closure = function(fn, trace, ...)
                             else
                                 if op < 196 then
                                     if op == 194 then
-                                        local t = S[base + C[pc + 1] - 1]
-                                        local k = S[base + C[pc + 2] - 1]
+                                        local t = S[base + C[pc + 1]]
+                                        local k = S[base + C[pc + 2]]
                                         local ad = C[pc + 4]
                                         local kd = C[pc + 5]
                                         local a
-                                        if ad > 0 then a = S[base + ad - 1] else a = U[-ad + 4].v end
+                                        if ad > 0 then a = S[base + ad] else a = U[-ad + 4].v end
                                         local k2
-                                        if kd > 0 then k2 = S[base + kd - 1] else k2 = K[-kd] end
+                                        if kd > 0 then k2 = S[base + kd] else k2 = K[-kd] end
                                         local v = a * t[k2]
                                         if C[pc + 3] == 0 then
                                             t[k] = t[k] - v
@@ -3057,16 +3061,16 @@ run_closure = function(fn, trace, ...)
                                         end
                                         pc = pc + 40
                                     elseif op == 195 then
-                                        local r = base + C[pc + 1] - 1
+                                        local r = base + C[pc + 1]
                                         local step = S[r + 2]
                                         local limit = S[r + 1]
                                         local idx = S[r] + step
                                         if (step > 0 and idx <= limit) or
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
-                                            S[base + C[pc + 2] - 1] = idx
+                                            S[base + C[pc + 2]] = idx
                                             local body = C[pc + 3]
-                                            local t = S[base + C[body + 1] - 1]
+                                            local t = S[base + C[body + 1]]
                                             t[idx] = C[body + 17] == 1
                                             -- The body is fused into this instruction: stay here so
                                             -- the next dispatch performs the next iteration.
@@ -3078,22 +3082,22 @@ run_closure = function(fn, trace, ...)
                                     end
                                 else
                                     if op == 196 then
-                                        local dest = base + C[pc + 1] - 1
-                                        local b = S[base + C[pc + 3] - 1]
-                                        local c = S[base + C[pc + 4] - 1]
-                                        local d = S[base + C[pc + 5] - 1]
+                                        local dest = base + C[pc + 1]
+                                        local b = S[base + C[pc + 3]]
+                                        local c = S[base + C[pc + 4]]
+                                        local d = S[base + C[pc + 5]]
                                         S[dest] = K[C[pc + 2]] * b * c + d
                                         pc = pc + 32
                                     elseif op == 197 then
-                                        local r = base + C[pc + 1] - 1
+                                        local r = base + C[pc + 1]
                                         local n = C[pc + 2]
                                         for i = r, r + n - 1 do
                                             S[i] = nil
                                         end
                                         pc = pc + 4
                                     elseif op == 198 then
-                                        local t = S[base + C[pc + 1] - 1]
-                                        local k = S[base + C[pc + 2] - 1] + K[C[pc + 3]]
+                                        local t = S[base + C[pc + 1]]
+                                        local k = S[base + C[pc + 2]] + K[C[pc + 3]]
                                         top = top + 1
                                         S[top] = t[k]
                                         pc = pc + 20
@@ -3104,7 +3108,7 @@ run_closure = function(fn, trace, ...)
                                         S[top] = nil
                                         S[top - 1] = nil
                                         S[top - 2] = nil
-                                        S[base + C[pc + 1] - 1] = c + (b * a)
+                                        S[base + C[pc + 1]] = c + (b * a)
                                         top = top - 3
                                         pc = pc + 12
                                     else
@@ -3117,13 +3121,13 @@ run_closure = function(fn, trace, ...)
                                 if op == 200 then
                                     local td = C[pc + 1]
                                     local t
-                                    if td > 0 then t = S[base + td - 1] else t = U[-td + 4].v end
+                                    if td > 0 then t = S[base + td] else t = U[-td + 4].v end
                                     local kd = C[pc + 2]
                                     local k
-                                    if kd > 0 then k = S[base + kd - 1] else k = K[-kd] end
+                                    if kd > 0 then k = S[base + kd] else k = K[-kd] end
                                     local vd = C[pc + 3]
                                     local v
-                                    if vd > 0 then v = S[base + vd - 1] else v = K[-vd] end
+                                    if vd > 0 then v = S[base + vd] else v = K[-vd] end
                                     local x = t[k]
                                     local kind = C[pc + 4]
                                     local res
@@ -3136,14 +3140,14 @@ run_closure = function(fn, trace, ...)
                                     else error("bad compare kind", 0) end
                                     if res then pc = pc + 24 else pc = C[pc + 5] end
                                 elseif op == 201 then
-                                    local dest = base + C[pc + 1] - 1
-                                    local a = S[base + C[pc + 2] - 1]
-                                    local b = S[base + C[pc + 3] - 1]
-                                    local c = S[base + C[pc + 4] - 1]
+                                    local dest = base + C[pc + 1]
+                                    local a = S[base + C[pc + 2]]
+                                    local b = S[base + C[pc + 3]]
+                                    local c = S[base + C[pc + 4]]
                                     S[dest] = (a - b) + c
                                     pc = pc + 24
                                 elseif op == 202 then
-                                    local x = S[base + C[pc + 1] - 1] + S[base + C[pc + 2] - 1]
+                                    local x = S[base + C[pc + 1]] + S[base + C[pc + 2]]
                                     local v = K[C[pc + 3]]
                                     local kind = C[pc + 4]
                                     local res
@@ -3156,9 +3160,9 @@ run_closure = function(fn, trace, ...)
                                     else error("bad compare kind", 0) end
                                     if res then pc = pc + 24 else pc = C[pc + 5] end
                                 elseif op == 203 then
-                                    local t = S[base + C[pc + 1] - 1]
-                                    local k1 = S[base + C[pc + 2] - 1]
-                                    local k2 = S[base + C[pc + 3] - 1]
+                                    local t = S[base + C[pc + 1]]
+                                    local k1 = S[base + C[pc + 2]]
+                                    local k2 = S[base + C[pc + 3]]
                                     top = top + 1
                                     S[top] = t[k1][k2]
                                     pc = pc + 20
@@ -3174,29 +3178,29 @@ run_closure = function(fn, trace, ...)
                                         S[top] = nil
                                         S[top - 1] = nil
                                         S[top - 2] = nil
-                                        S[base + C[pc + 1] - 1] = c + (b * a)
+                                        S[base + C[pc + 1]] = c + (b * a)
                                         top = top - 3
-                                        local r = base + C[pc + 2] - 1
+                                        local r = base + C[pc + 2]
                                         local step = S[r + 2]
                                         local limit = S[r + 1]
                                         local idx = S[r] + step
                                         if (step > 0 and idx <= limit) or
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
-                                            S[base + C[pc + 3] - 1] = idx
+                                            S[base + C[pc + 3]] = idx
                                             pc = C[pc + 4]
                                         else
                                             pc = pc + 16
                                         end
                                     elseif op == 205 then
-                                        local t = S[base + C[pc + 1] - 1]
-                                        local k = S[base + C[pc + 2] - 1] + K[C[pc + 3]]
+                                        local t = S[base + C[pc + 1]]
+                                        local k = S[base + C[pc + 2]] + K[C[pc + 3]]
                                         top = top + 1
                                         S[top] = t[k]
                                         local u = C[pc + 4]
                                         local f = U[u + 4].v
-                                        local a = S[base + C[pc + 5] - 1]
-                                        local b = S[base + C[pc + 6] - 1]
+                                        local a = S[base + C[pc + 5]]
+                                        local b = S[base + C[pc + 6]]
                                         local nres = C[pc + 7]
                                         local fci = closure_info[f]
                                         if fci and not fci[1].isvararg then
@@ -3238,7 +3242,7 @@ run_closure = function(fn, trace, ...)
                                             K = cp.consts
                                             U = fci
                                             e = fci[2]
-                                            base = fpos
+                                            base = fpos - 1
                                             maxreg = cmax
                                             va = nil
                                             pc = cp.entry or 1
@@ -3263,16 +3267,16 @@ run_closure = function(fn, trace, ...)
                                         S[top - 1] = nil
                                         S[top - 2] = nil
                                         S[top - 3] = nil
-                                        S[base + C[pc + 1] - 1] = t + v * q
+                                        S[base + C[pc + 1]] = t + v * q
                                         top = top - 4
-                                        local r = base + C[pc + 2] - 1
+                                        local r = base + C[pc + 2]
                                         local step = S[r + 2]
                                         local limit = S[r + 1]
                                         local idx = S[r] + step
                                         if (step > 0 and idx <= limit) or
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
-                                            S[base + C[pc + 3] - 1] = idx
+                                            S[base + C[pc + 3]] = idx
                                             pc = C[pc + 4]
                                         else
                                             pc = pc + 20
@@ -3287,35 +3291,35 @@ run_closure = function(fn, trace, ...)
                                         S[top] = nil
                                         S[top - 1] = nil
                                         S[top - 2] = nil
-                                        S[base + C[pc + 2] - 1] = t + v * q
+                                        S[base + C[pc + 2]] = t + v * q
                                         top = top - 3
-                                        local r = base + C[pc + 3] - 1
+                                        local r = base + C[pc + 3]
                                         local step = S[r + 2]
                                         local limit = S[r + 1]
                                         local idx = S[r] + step
                                         if (step > 0 and idx <= limit) or
                                            (step < 0 and idx >= limit) then
                                             S[r] = idx
-                                            S[base + C[pc + 4] - 1] = idx
+                                            S[base + C[pc + 4]] = idx
                                             pc = C[pc + 5]
                                         else
                                             pc = pc + 20
                                         end
                                     elseif op == 209 then
-                                        local a = base + C[pc + 1] - 1
-                                        local b = base + C[pc + 2] - 1
+                                        local a = base + C[pc + 1]
+                                        local b = base + C[pc + 2]
                                         S[a] = (S[a] + S[b] * K[C[pc + 4]]) % K[C[pc + 3]]
                                         pc = pc + 32
                                     elseif op == 210 then
-                                        local d = base + C[pc + 1] - 1
-                                        local s = base + C[pc + 2] - 1
+                                        local d = base + C[pc + 1]
+                                        local s = base + C[pc + 2]
                                         local v = S[s]
                                         S[d] = v * v + K[C[pc + 3]]
                                         pc = pc + 24
                                     elseif op == 211 then
-                                        local d = base + C[pc + 1] - 1
-                                        local n = base + C[pc + 2] - 1
-                                        local den = base + C[pc + 3] - 1
+                                        local d = base + C[pc + 1]
+                                        local n = base + C[pc + 2]
+                                        local den = base + C[pc + 3]
                                         S[d] = S[d] + S[n] / (K[C[pc + 4]] + S[den])
                                         pc = pc + 32
                                     elseif op == 212 then
@@ -3346,17 +3350,17 @@ run_closure = function(fn, trace, ...)
                                         end
                                         pc = pc + 4
                                     elseif op == 213 then
-                                        local t = S[base + C[pc + 1] - 1]
+                                        local t = S[base + C[pc + 1]]
                                         local v = S[top]
                                         S[top] = nil
                                         top = top - 1
                                         t[#t + 1] = v
                                         pc = pc + 4
                                     elseif op == 214 then
-                                        local t = S[base + C[pc + 1] - 1]
-                                        local k = S[base + C[pc + 2] - 1]
-                                        local a = S[base + C[pc + 3] - 1]
-                                        local b = S[base + C[pc + 4] - 1]
+                                        local t = S[base + C[pc + 1]]
+                                        local k = S[base + C[pc + 2]]
+                                        local a = S[base + C[pc + 3]]
+                                        local b = S[base + C[pc + 4]]
                                         if C[pc + 5] == 13 then
                                             t[k] = t[k] + a * b
                                         else
@@ -3364,7 +3368,7 @@ run_closure = function(fn, trace, ...)
                                         end
                                         pc = pc + 48
                                     elseif op == 215 then
-                                        local t = S[base + C[pc + 1] - 1]
+                                        local t = S[base + C[pc + 1]]
                                         local idx = C[pc + 2]
                                         t[idx] = K[C[pc + 3]]
                                         t[idx + 1] = K[C[pc + 4]]
@@ -3376,20 +3380,20 @@ run_closure = function(fn, trace, ...)
                                 elseif op < 221 then
                                     if op < 219 then
                                         if op == 216 then
-                                            S[base + C[pc + 1] - 1] = {
+                                            S[base + C[pc + 1]] = {
                                                 K[C[pc + 2]], K[C[pc + 3]], K[C[pc + 4]],
                                             }
                                             pc = pc + 44
                                         elseif op == 217 then
-                                            local d = base + C[pc + 1] - 1
-                                            local t = S[base + C[pc + 2] - 1]
-                                            local idx = S[base + C[pc + 3] - 1]
+                                            local d = base + C[pc + 1]
+                                            local t = S[base + C[pc + 2]]
+                                            local idx = S[base + C[pc + 3]]
                                             S[d] = S[d] + t[K[C[pc + 4]] .. idx]
                                             pc = pc + 32
                                         elseif op == 218 then
-                                            local t = S[base + C[pc + 1] - 1]
-                                            local v = S[base + C[pc + 2] - 1]
-                                            local idx = S[base + C[pc + 3] - 1]
+                                            local t = S[base + C[pc + 1]]
+                                            local v = S[base + C[pc + 2]]
+                                            local idx = S[base + C[pc + 3]]
                                             t[K[C[pc + 4]] .. idx] = v
                                             pc = pc + 32
                                         else
@@ -3397,10 +3401,10 @@ run_closure = function(fn, trace, ...)
                                         end
                                     else
                                         if op == 219 then
-                                            local d1 = base + C[pc + 1] - 1
-                                            local d2 = base + C[pc + 2] - 1
-                                            local s1 = base + C[pc + 3] - 1
-                                            local s2 = base + C[pc + 4] - 1
+                                            local d1 = base + C[pc + 1]
+                                            local d2 = base + C[pc + 2]
+                                            local s1 = base + C[pc + 3]
+                                            local s2 = base + C[pc + 4]
                                             local v1 = S[s1]
                                             local v2 = S[s2]
                                             S[d1] = v1 * v1
@@ -3409,11 +3413,11 @@ run_closure = function(fn, trace, ...)
                                         elseif op == 220 then
                                             local td = C[pc + 1]
                                             local t
-                                            if td > 0 then t = S[base + td - 1] else t = U[-td + 4].v end
+                                            if td > 0 then t = S[base + td] else t = U[-td + 4].v end
                                             local kd = C[pc + 2]
-                                            local k = S[base + kd - 1]
+                                            local k = S[base + kd]
                                             local vd = C[pc + 3]
-                                            local v = (vd > 0) and S[base + vd - 1] or K[-vd]
+                                            local v = (vd > 0) and S[base + vd] or K[-vd]
                                             local x = t[k]
                                             local kind = C[pc + 4]
                                             local res
@@ -3426,9 +3430,9 @@ run_closure = function(fn, trace, ...)
                                             if res then
                                                 local step = K[C[pc + 6]]
                                                 if C[pc + 7] == 13 then
-                                                    S[base + kd - 1] = k + step
+                                                    S[base + kd] = k + step
                                                 else
-                                                    S[base + kd - 1] = k - step
+                                                    S[base + kd] = k - step
                                                 end
                                             else
                                                 pc = C[pc + 5]
@@ -3444,20 +3448,20 @@ run_closure = function(fn, trace, ...)
                                             -- operands, `x`/`y` the second one, so
                                             -- runtime errors keep the right guest
                                             -- name (see format_runtime_error).
-                                            local a1 = base + C[pc + 1] - 1
+                                            local a1 = base + C[pc + 1]
                                             local v = S[a1]
                                             local b = K[C[pc + 2]]
                                             S[a1] = v + b
-                                            local a2 = base + C[pc + 3] - 1
+                                            local a2 = base + C[pc + 3]
                                             local x = S[a2]
-                                            local y = S[base + C[pc + 4] - 1]
+                                            local y = S[base + C[pc + 4]]
                                             S[a2] = x + y
                                             pc = pc + 32
                                         elseif op == 222 then
                                             local g = e[K[C[pc + 1]]]
                                             local f = g[K[C[pc + 2]]]
                                             local ad = C[pc + 3]
-                                            local a = (ad > 0) and S[base + ad - 1] or K[-ad]
+                                            local a = (ad > 0) and S[base + ad] or K[-ad]
                                             if type(f) == "function" and not closure_info[f] and not special_native[f] then
                                                 last_native_fn = f
                                                 local r = f(a)
@@ -3467,7 +3471,7 @@ run_closure = function(fn, trace, ...)
                                             else
                                                 top = top + 1
                                                 S[top] = f
-                                                S[base + C[pc + 9] - 1] = top
+                                                S[base + C[pc + 9]] = top
                                                 top = top + 1
                                                 S[top] = a
                                                 pc = pc + 16
@@ -3477,8 +3481,8 @@ run_closure = function(fn, trace, ...)
                                             local f = g[K[C[pc + 2]]]
                                             local ad1 = C[pc + 3]
                                             local ad2 = C[pc + 4]
-                                            local a1 = (ad1 > 0) and S[base + ad1 - 1] or K[-ad1]
-                                            local a2 = (ad2 > 0) and S[base + ad2 - 1] or K[-ad2]
+                                            local a1 = (ad1 > 0) and S[base + ad1] or K[-ad1]
+                                            local a2 = (ad2 > 0) and S[base + ad2] or K[-ad2]
                                             if type(f) == "function" and not closure_info[f] and not special_native[f] then
                                                 last_native_fn = f
                                                 local r = f(a1, a2)
@@ -3488,7 +3492,7 @@ run_closure = function(fn, trace, ...)
                                             else
                                                 top = top + 1
                                                 S[top] = f
-                                                S[base + C[pc + 9] - 1] = top
+                                                S[base + C[pc + 9]] = top
                                                 top = top + 1
                                                 S[top] = a1
                                                 top = top + 1
@@ -3501,22 +3505,22 @@ run_closure = function(fn, trace, ...)
                                     else
                                         if op < 226 then
                                             if op == 224 then
-                                                local zi = base + C[pc + 1] - 1
+                                                local zi = base + C[pc + 1]
                                                 local k = K[C[pc + 2]]
-                                                local b = S[base + C[pc + 3] - 1]
-                                                local c = S[base + C[pc + 4] - 1]
-                                                local d = S[base + C[pc + 5] - 1]
+                                                local b = S[base + C[pc + 3]]
+                                                local c = S[base + C[pc + 4]]
+                                                local d = S[base + C[pc + 5]]
                                                 S[zi] = k * b * c + d
-                                                local zr = base + C[pc + 6] - 1
-                                                local zr2 = S[base + C[pc + 7] - 1]
-                                                local zi2 = S[base + C[pc + 8] - 1]
-                                                local cr = S[base + C[pc + 9] - 1]
+                                                local zr = base + C[pc + 6]
+                                                local zr2 = S[base + C[pc + 7]]
+                                                local zi2 = S[base + C[pc + 8]]
+                                                local cr = S[base + C[pc + 9]]
                                                 S[zr] = (zr2 - zi2) + cr
                                                 pc = pc + 56
                                             else
-                                                local t = S[base + C[pc + 1] - 1]
-                                                local ir = base + C[pc + 2] - 1
-                                                local jr = base + C[pc + 3] - 1
+                                                local t = S[base + C[pc + 1]]
+                                                local ir = base + C[pc + 2]
+                                                local jr = base + C[pc + 3]
                                                 local i = S[ir]
                                                 local j = S[jr]
                                                 local a = t[j]
@@ -3529,24 +3533,24 @@ run_closure = function(fn, trace, ...)
                                             end
                                         elseif op < 230 then
                                             if op == 226 then
-                                                local t = S[base + C[pc + 1] - 1]
-                                                local k = S[base + C[pc + 2] - 1]
+                                                local t = S[base + C[pc + 1]]
+                                                local k = S[base + C[pc + 2]]
                                                 top = top + 1
                                                 S[top] = t[k][K[C[pc + 3]]]
                                                 pc = pc + 16
                                             elseif op == 227 then
-                                                local d = base + C[pc + 1] - 1
-                                                local t = S[base + C[pc + 2] - 1]
-                                                local k = S[base + C[pc + 3] - 1]
+                                                local d = base + C[pc + 1]
+                                                local t = S[base + C[pc + 2]]
+                                                local k = S[base + C[pc + 3]]
                                                 S[d] = S[d] + t[k][K[C[pc + 4]]]
                                                 pc = pc + 28
                                             elseif op == 228 then
                                                 local g = e[K[C[pc + 1]]]
                                                 local f = g[K[C[pc + 2]]]
                                                 local c1, c2, c3 = C[pc + 3], C[pc + 4], C[pc + 5]
-                                                local a1 = (c1 > 0) and S[base + c1 - 1] or K[-c1]
-                                                local a2 = (c2 > 0) and S[base + c2 - 1] or K[-c2]
-                                                local a3 = (c3 > 0) and S[base + c3 - 1] or K[-c3]
+                                                local a1 = (c1 > 0) and S[base + c1] or K[-c1]
+                                                local a2 = (c2 > 0) and S[base + c2] or K[-c2]
+                                                local a3 = (c3 > 0) and S[base + c3] or K[-c3]
                                                 if type(f) == "function" and not closure_info[f] and not special_native[f] then
                                                     last_native_fn = f
                                                     local r = f(a1, a2, a3)
@@ -3556,7 +3560,7 @@ run_closure = function(fn, trace, ...)
                                                 else
                                                     top = top + 1
                                                     S[top] = f
-                                                    S[base + C[pc + 9] - 1] = top
+                                                    S[base + C[pc + 9]] = top
                                                     top = top + 1
                                                     S[top] = a1
                                                     top = top + 1
@@ -3571,8 +3575,8 @@ run_closure = function(fn, trace, ...)
                                                 local kind = C[pc + 4]
                                                 local ld = C[pc + 5]
                                                 local rd = C[pc + 6]
-                                                local x = (ld > 0) and S[base + ld - 1] or K[-ld]
-                                                local y = (rd > 0) and S[base + rd - 1] or K[-rd]
+                                                local x = (ld > 0) and S[base + ld] or K[-ld]
+                                                local y = (rd > 0) and S[base + rd] or K[-rd]
                                                 local arg
                                                 if kind == 13 then arg = x + y
                                                 elseif kind == 14 then arg = x - y
@@ -3589,7 +3593,7 @@ run_closure = function(fn, trace, ...)
                                                 else
                                                     top = top + 1
                                                     S[top] = f
-                                                    S[base + C[pc + 9] - 1] = top
+                                                    S[base + C[pc + 9]] = top
                                                     top = top + 1
                                                     S[top] = arg
                                                     pc = pc + C[pc + 3] - 4
@@ -3597,14 +3601,14 @@ run_closure = function(fn, trace, ...)
                                             end
                                         else
                                             if op == 230 then
-                                                if S[base + C[pc + 1] - 1] ~= nil then
+                                                if S[base + C[pc + 1]] ~= nil then
                                                     pc = C[pc + 2]
                                                 else
                                                     pc = pc + (C[pc + 3] > 0 and C[pc + 3] or 8)
                                                 end
                                             elseif op == 231 then
                                                 local f = e[K[C[pc + 1]]]
-                                                local a = S[base + C[pc + 2] - 1]
+                                                local a = S[base + C[pc + 2]]
                                                 local nres = C[pc + 4]
                                                 local fci = closure_info[f]
                                                 if fci and not fci[1].isvararg and
@@ -3650,7 +3654,7 @@ run_closure = function(fn, trace, ...)
                                                     K = cp.consts
                                                     U = fci
                                                     e = cenv
-                                                    base = fpos
+                                                    base = fpos - 1
                                                     maxreg = cmax
                                                     va = nil
                                                     pc = cp.entry or 1
@@ -3663,15 +3667,15 @@ run_closure = function(fn, trace, ...)
                                                 else
                                                     top = top + 1
                                                     S[top] = f
-                                                    S[base + C[pc + 5] - 1] = top
+                                                    S[base + C[pc + 5]] = top
                                                     top = top + 1
                                                     S[top] = a
                                                     pc = pc + 12
                                                 end
                                             elseif op == 232 then
                                                 local f = e[K[C[pc + 1]]]
-                                                local a = S[base + C[pc + 2] - 1]
-                                                local b = S[base + C[pc + 3] - 1]
+                                                local a = S[base + C[pc + 2]]
+                                                local b = S[base + C[pc + 3]]
                                                 local nres = C[pc + 4]
                                                 local fci = closure_info[f]
                                                 if fci and not fci[1].isvararg and
@@ -3718,7 +3722,7 @@ run_closure = function(fn, trace, ...)
                                                     K = cp.consts
                                                     U = fci
                                                     e = cenv
-                                                    base = fpos
+                                                    base = fpos - 1
                                                     maxreg = cmax
                                                     va = nil
                                                     pc = cp.entry or 1
@@ -3731,7 +3735,7 @@ run_closure = function(fn, trace, ...)
                                                 else
                                                     top = top + 1
                                                     S[top] = f
-                                                    S[base + C[pc + 5] - 1] = top
+                                                    S[base + C[pc + 5]] = top
                                                     top = top + 1
                                                     S[top] = a
                                                     top = top + 1
@@ -3741,9 +3745,9 @@ run_closure = function(fn, trace, ...)
                                             elseif op == 233 then
                                                 local kind = C[pc + 2]
                                                 local rk = C[pc + 4]
-                                                local x = S[base + C[pc + 9] - 1]
+                                                local x = S[base + C[pc + 9]]
                                                 local y = (rk == 1) and K[C[pc + 10]]
-                                                          or S[base + C[pc + 10] - 1]
+                                                          or S[base + C[pc + 10]]
                                                 local arg
                                                 if kind == 13 then arg = x + y
                                                 elseif kind == 14 then arg = x - y
@@ -3797,7 +3801,7 @@ run_closure = function(fn, trace, ...)
                                                     K = cp.consts
                                                     U = fci
                                                     e = cenv
-                                                    base = fpos
+                                                    base = fpos - 1
                                                     maxreg = cmax
                                                     va = nil
                                                     pc = cp.entry or 1
@@ -3810,7 +3814,7 @@ run_closure = function(fn, trace, ...)
                                                 else
                                                     top = top + 1
                                                     S[top] = f
-                                                    S[base + C[pc + 5] - 1] = top
+                                                    S[base + C[pc + 5]] = top
                                                     top = top + 1
                                                     S[top] = arg
                                                     pc = pc + 20
@@ -3828,13 +3832,13 @@ run_closure = function(fn, trace, ...)
                                                     local kind = C[at]
                                                     local v
                                                     if kind == 0 then
-                                                        v = S[base + C[at + 1] - 1]
+                                                        v = S[base + C[at + 1]]
                                                     elseif kind == 1 then
                                                         v = K[C[at + 1]]
                                                     else
                                                         local d1, d2 = C[at + 1], C[at + 2]
-                                                        local x = (d1 > 0) and S[base + d1 - 1] or K[-d1]
-                                                        local y = (d2 > 0) and S[base + d2 - 1] or K[-d2]
+                                                        local x = (d1 > 0) and S[base + d1] or K[-d1]
+                                                        local y = (d2 > 0) and S[base + d2] or K[-d2]
                                                         if kind == 13 then v = x + y
                                                         elseif kind == 14 then v = x - y
                                                         elseif kind == 15 then v = x * y
@@ -3856,15 +3860,15 @@ run_closure = function(fn, trace, ...)
                                                    (not limits.maxCallDepth or fi < limits.maxCallDepth) then
                                                     local cp = fci[1]
                                                     local cmax = cp.maxreg
-                                                    S[base] = a1
-                                                    if cmax >= 2 then S[base + 1] = a2 end
-                                                    if cmax >= 3 then S[base + 2] = a3 end
-                                                    for j = 4, cmax do S[base + j - 1] = nil end
+                                                    S[base + 1] = a1
+                                                    if cmax >= 2 then S[base + 2] = a2 end
+                                                    if cmax >= 3 then S[base + 3] = a3 end
+                                                    for j = 4, cmax do S[base + j] = nil end
                                                     local cenv = fci[2]
                                                     if fci[3] and getfenv then cenv = getfenv(f) end
                                                     cur.p = cp
                                                     cur.ups = fci
-                                                    cur.base = base
+                                                    cur.base = base + 1
                                                     cur.pc = 1
                                                     cur.va = nil
                                                     cur.env = cenv
@@ -3878,12 +3882,12 @@ run_closure = function(fn, trace, ...)
                                                     U = fci
                                                     e = cenv
                                                     maxreg = cmax
-                                                    top = base + cmax - 1
+                                                    top = base + cmax
                                                     pc = cp.entry or 1
                                                 else
                                                     top = top + 1
                                                     S[top] = f
-                                                    S[base + C[pc + 3] - 1] = top
+                                                    S[base + C[pc + 3]] = top
                                                     top = top + 1
                                                     S[top] = a1
                                                     top = top + 1
@@ -3898,23 +3902,23 @@ run_closure = function(fn, trace, ...)
                                                 -- step. The reads stay in
                                                 -- source order; nothing touches
                                                 -- the expression stack.
-                                                local acc = base + C[pc + 1] - 1
-                                                local t1 = S[base + C[pc + 2] - 1]
-                                                local t2 = S[base + C[pc + 3] - 1]
-                                                local k = S[base + C[pc + 4] - 1]
-                                                local j = S[base + C[pc + 5] - 1]
+                                                local acc = base + C[pc + 1]
+                                                local t1 = S[base + C[pc + 2]]
+                                                local t2 = S[base + C[pc + 3]]
+                                                local k = S[base + C[pc + 4]]
+                                                local j = S[base + C[pc + 5]]
                                                 local accv = S[acc]
                                                 local a = t1[k]
                                                 local v = t2[k][j]
                                                 S[acc] = accv + a * v
-                                                local r = base + C[pc + 6] - 1
+                                                local r = base + C[pc + 6]
                                                 local step = S[r + 2]
                                                 local limit = S[r + 1]
                                                 local idx = S[r] + step
                                                 if (step > 0 and idx <= limit) or
                                                    (step < 0 and idx >= limit) then
                                                     S[r] = idx
-                                                    S[base + C[pc + 7] - 1] = idx
+                                                    S[base + C[pc + 7]] = idx
                                                     local nxt = C[pc + 8]
                                                     if nxt ~= pc then pc = nxt end
                                                 else
@@ -3927,25 +3931,25 @@ run_closure = function(fn, trace, ...)
                                                 -- happen in source order and
                                                 -- never touch the expression
                                                 -- stack.
-                                                local acc = base + C[pc + 1] - 1
-                                                local t1 = S[base + C[pc + 2] - 1]
-                                                local t2 = S[base + C[pc + 3] - 1]
-                                                local i = S[base + C[pc + 4] - 1]
-                                                local k1 = S[base + C[pc + 5] - 1]
-                                                local k2 = S[base + C[pc + 6] - 1]
-                                                local j = S[base + C[pc + 7] - 1]
+                                                local acc = base + C[pc + 1]
+                                                local t1 = S[base + C[pc + 2]]
+                                                local t2 = S[base + C[pc + 3]]
+                                                local i = S[base + C[pc + 4]]
+                                                local k1 = S[base + C[pc + 5]]
+                                                local k2 = S[base + C[pc + 6]]
+                                                local j = S[base + C[pc + 7]]
                                                 local accv = S[acc]
                                                 local x = t1[i][k1]
                                                 local y = t2[k2][j]
                                                 S[acc] = accv + x * y
-                                                local r = base + C[pc + 8] - 1
+                                                local r = base + C[pc + 8]
                                                 local step = S[r + 2]
                                                 local limit = S[r + 1]
                                                 local idx = S[r] + step
                                                 if (step > 0 and idx <= limit) or
                                                    (step < 0 and idx >= limit) then
                                                     S[r] = idx
-                                                    S[base + C[pc + 9] - 1] = idx
+                                                    S[base + C[pc + 9]] = idx
                                                     local nxt = C[pc + 10]
                                                     if nxt ~= pc then pc = nxt end
                                                 else
@@ -3958,21 +3962,21 @@ run_closure = function(fn, trace, ...)
                                                 -- dz*dz` in one dispatch.
                                                 -- The reads stay in source
                                                 -- order.
-                                                local xr = base + C[pc + 1] - 1
-                                                local yr = base + C[pc + 2] - 1
-                                                local zr = base + C[pc + 3] - 1
-                                                local ii = S[base + C[pc + 4] - 1]
-                                                local jj = S[base + C[pc + 5] - 1]
+                                                local xr = base + C[pc + 1]
+                                                local yr = base + C[pc + 2]
+                                                local zr = base + C[pc + 3]
+                                                local ii = S[base + C[pc + 4]]
+                                                local jj = S[base + C[pc + 5]]
                                                 local x = S[xr]
                                                 local dx = x[jj] - x[ii]
                                                 local y = S[yr]
                                                 local dy = y[jj] - y[ii]
                                                 local z = S[zr]
                                                 local dz = z[jj] - z[ii]
-                                                S[base + C[pc + 6] - 1] = dx
-                                                S[base + C[pc + 7] - 1] = dy
-                                                S[base + C[pc + 8] - 1] = dz
-                                                S[base + C[pc + 9] - 1] =
+                                                S[base + C[pc + 6]] = dx
+                                                S[base + C[pc + 7]] = dy
+                                                S[base + C[pc + 8]] = dz
+                                                S[base + C[pc + 9]] =
                                                     dx * dx + dy * dy + dz * dz
                                                 pc = pc + C[pc + 10]
                                             elseif op == 238 then
@@ -3981,15 +3985,15 @@ run_closure = function(fn, trace, ...)
                                                 -- `vz[i] += dz*inv`, then the
                                                 -- same three subtractions at
                                                 -- `j`, in one dispatch.
-                                                local vx = S[base + C[pc + 1] - 1]
-                                                local vy = S[base + C[pc + 2] - 1]
-                                                local vz = S[base + C[pc + 3] - 1]
-                                                local ii = S[base + C[pc + 4] - 1]
-                                                local jj = S[base + C[pc + 5] - 1]
-                                                local dx = S[base + C[pc + 6] - 1]
-                                                local dy = S[base + C[pc + 7] - 1]
-                                                local dz = S[base + C[pc + 8] - 1]
-                                                local inv = S[base + C[pc + 9] - 1]
+                                                local vx = S[base + C[pc + 1]]
+                                                local vy = S[base + C[pc + 2]]
+                                                local vz = S[base + C[pc + 3]]
+                                                local ii = S[base + C[pc + 4]]
+                                                local jj = S[base + C[pc + 5]]
+                                                local dx = S[base + C[pc + 6]]
+                                                local dy = S[base + C[pc + 7]]
+                                                local dz = S[base + C[pc + 8]]
+                                                local inv = S[base + C[pc + 9]]
                                                 vx[ii] = vx[ii] + dx * inv
                                                 vy[ii] = vy[ii] + dy * inv
                                                 vz[ii] = vz[ii] + dz * inv
@@ -4005,10 +4009,10 @@ run_closure = function(fn, trace, ...)
                                                 -- goes to the short-circuit
                                                 -- target in one dispatch.
                                                 local cop = C[pc + 3]
-                                                local a = S[base + C[pc + 1] - 1]
+                                                local a = S[base + C[pc + 1]]
                                                 local b
                                                 if C[pc + 4] == 1 then
-                                                    b = S[base + C[pc + 2] - 1]
+                                                    b = S[base + C[pc + 2]]
                                                 else
                                                     b = K[C[pc + 2]]
                                                 end
@@ -4023,9 +4027,9 @@ run_closure = function(fn, trace, ...)
                                                     pc = C[pc + 10]
                                                 else
                                                     cop = C[pc + 7]
-                                                    a = S[base + C[pc + 5] - 1]
+                                                    a = S[base + C[pc + 5]]
                                                     if C[pc + 8] == 1 then
-                                                        b = S[base + C[pc + 6] - 1]
+                                                        b = S[base + C[pc + 6]]
                                                     else
                                                         b = K[C[pc + 6]]
                                                     end
@@ -4044,30 +4048,30 @@ run_closure = function(fn, trace, ...)
                                             elseif op == 240 then
                                                 -- `t[k] = ...`: stage the
                                                 -- target table and key.
-                                                local t = S[base + C[pc + 1] - 1]
-                                                S[base + C[pc + 3] - 1] =
-                                                    S[base + C[pc + 2] - 1]
-                                                S[base + C[pc + 4] - 1] = t
+                                                local t = S[base + C[pc + 1]]
+                                                S[base + C[pc + 3]] =
+                                                    S[base + C[pc + 2]]
+                                                S[base + C[pc + 4]] = t
                                                 pc = pc + 16
                                             elseif op == 241 then
                                                 -- `t[k] = value`, with an
                                                 -- optional CLEARREG between
                                                 -- the push and the store.
-                                                local v = S[base + C[pc + 1] - 1]
+                                                local v = S[base + C[pc + 1]]
                                                 local adv = C[pc + 4]
                                                 if adv == 12 then
-                                                    local cs = base + C[pc + 5] - 1
+                                                    local cs = base + C[pc + 5]
                                                     for i = 0, C[pc + 6] - 1 do
                                                         S[cs + i] = nil
                                                     end
                                                 end
-                                                local t = S[base + C[pc + 2] - 1]
-                                                t[S[base + C[pc + 3] - 1]] = v
+                                                local t = S[base + C[pc + 2]]
+                                                t[S[base + C[pc + 3]]] = v
                                                 pc = pc + adv
                                             elseif op == 242 then
                                                 -- `target = target <op> t[constant]`
-                                                local a = base + C[pc + 1] - 1
-                                                local t = S[base + C[pc + 2] - 1]
+                                                local a = base + C[pc + 1]
+                                                local t = S[base + C[pc + 2]]
                                                 local v = t[K[C[pc + 3]]]
                                                 local s = S[a]
                                                 local kind = C[pc + 4]
@@ -4082,9 +4086,9 @@ run_closure = function(fn, trace, ...)
                                                 pc = pc + 24
                                             elseif op == 243 then
                                                 -- Clear a scope but keep r.
-                                                local c = base + C[pc + 1] - 1
+                                                local c = base + C[pc + 1]
                                                 local n = C[pc + 2]
-                                                local r = base + C[pc + 3] - 1
+                                                local r = base + C[pc + 3]
                                                 local keep = S[r]
                                                 for i = 0, n - 1 do
                                                     S[c + i] = nil
@@ -4095,8 +4099,8 @@ run_closure = function(fn, trace, ...)
                                                 pc = pc + 12
                                             elseif op == 244 then
                                                 -- `target = target <op> cell`
-                                                local a = base + C[pc + 1] - 1
-                                                local cell = S[base + C[pc + 2] - 1]
+                                                local a = base + C[pc + 1]
+                                                local cell = S[base + C[pc + 2]]
                                                 local v = S[a]
                                                 local kind = C[pc + 4]
                                                 if kind == 13 then v = v + cell.v
@@ -4111,18 +4115,18 @@ run_closure = function(fn, trace, ...)
                                             elseif op == 245 then
                                                 -- numeric `for` step plus
                                                 -- `target = target + cell`
-                                                local r = base + C[pc + 1] - 1
+                                                local r = base + C[pc + 1]
                                                 local step = S[r + 2]
                                                 local limit = S[r + 1]
                                                 local idx = S[r] + step
                                                 if (step > 0 and idx <= limit) or
                                                    (step < 0 and idx >= limit) then
                                                     S[r] = idx
-                                                    S[base + C[pc + 2] - 1] = idx
+                                                    S[base + C[pc + 2]] = idx
                                                     local b = C[pc + 3]
                                                     trace[1] = b
-                                                    local a = base + C[b + 1] - 1
-                                                    local cell = S[base + C[b + 2] - 1]
+                                                    local a = base + C[b + 1]
+                                                    local cell = S[base + C[b + 2]]
                                                     S[a] = S[a] + cell.v
                                                     local nxt = b + 16
                                                     if nxt ~= pc then pc = nxt end
@@ -4131,7 +4135,7 @@ run_closure = function(fn, trace, ...)
                                                 end
                                             elseif op == 246 then
                                                 -- `target = target <op> upvalue`
-                                                local a = base + C[pc + 1] - 1
+                                                local a = base + C[pc + 1]
                                                 local uv = U[C[pc + 2] + 4]
                                                 local v = S[a]
                                                 local kind = C[pc + 4]
@@ -4147,17 +4151,17 @@ run_closure = function(fn, trace, ...)
                                             elseif op == 247 then
                                                 -- numeric `for` step plus
                                                 -- `target = target + upvalue`
-                                                local r = base + C[pc + 1] - 1
+                                                local r = base + C[pc + 1]
                                                 local step = S[r + 2]
                                                 local limit = S[r + 1]
                                                 local idx = S[r] + step
                                                 if (step > 0 and idx <= limit) or
                                                    (step < 0 and idx >= limit) then
                                                     S[r] = idx
-                                                    S[base + C[pc + 2] - 1] = idx
+                                                    S[base + C[pc + 2]] = idx
                                                     local b = C[pc + 3]
                                                     trace[1] = b
-                                                    local a = base + C[b + 1] - 1
+                                                    local a = base + C[b + 1]
                                                     S[a] = S[a] + U[C[b + 2] + 4].v
                                                     local nxt = b + 16
                                                     if nxt ~= pc then pc = nxt end
@@ -4204,10 +4208,10 @@ run_closure = function(fn, trace, ...)
                             pc = pc + 4
                             elseif op == 4 then
                             top = top + 1
-                            S[top] = S[base + C[pc + 1] - 1]
+                            S[top] = S[base + C[pc + 1]]
                             pc = pc + 4
                             elseif op == 5 then
-                            S[base + C[pc + 1] - 1] = S[top]
+                            S[base + C[pc + 1]] = S[top]
                             S[top] = nil
                             top = top - 1
                             pc = pc + 4
@@ -4218,18 +4222,18 @@ run_closure = function(fn, trace, ...)
                     else
                         if op < 9 then
                             if op == 6 then
-                            local cell = S[base + C[pc + 1] - 1]
+                            local cell = S[base + C[pc + 1]]
                             top = top + 1
                             S[top] = cell.v
                             pc = pc + 4
                             elseif op == 7 then
-                            local cell = S[base + C[pc + 1] - 1]
+                            local cell = S[base + C[pc + 1]]
                             cell.v = S[top]
                             S[top] = nil
                             top = top - 1
                             pc = pc + 4
                             elseif op == 8 then
-                            local i = base + C[pc + 1] - 1
+                            local i = base + C[pc + 1]
                             S[i] = { v = S[i] }
                             pc = pc + 4
                             else
@@ -4427,7 +4431,7 @@ run_closure = function(fn, trace, ...)
                             local mreg = C[pc + 1]
                             local nres = C[pc + 2]
                             local tail = C[pc + 3] == 1
-                            local fpos = S[base + mreg - 1]
+                            local fpos = S[base + mreg]
                             local f = S[fpos]
                             local nargs = top - fpos
                             local call_top = top
@@ -4472,12 +4476,12 @@ run_closure = function(fn, trace, ...)
                                     -- Copy parameters straight to their final registers.
                                     -- S[fpos] held the callee and is dead once cur.cl is set,
                                     -- so there is no need to move it or copy args twice.
-                                    if fpos ~= base then
+                                    if fpos ~= base + 1 then
                                         for j = 1, np do
-                                            if j <= nargs then S[base + j - 1] = S[fpos + j]
-                                            else S[base + j - 1] = nil end
+                                            if j <= nargs then S[base + j] = S[fpos + j]
+                                            else S[base + j] = nil end
                                         end
-                                        fpos = base
+                                        fpos = base + 1
                                     else
                                         for j = 1, np do
                                             if j <= nargs then S[fpos + j - 1] = S[fpos + j]
@@ -4559,7 +4563,7 @@ run_closure = function(fn, trace, ...)
                                 K = cp.consts
                                 U = cpups
                                 e = cenv
-                                base = fpos
+                                base = fpos - 1
                                 maxreg = cmax
                                 va = cva
                                 pc = cp.entry or 1
@@ -4773,7 +4777,7 @@ run_closure = function(fn, trace, ...)
                                     top = ret_sp
                                 end
                                 if tail then
-                                    local exprbase = base + maxreg
+                                    local exprbase = base + maxreg + 1
                                     local n = top - ret_sp
                                     for j = 1, n do
                                         S[exprbase + j - 1] = S[ret_sp + j]
@@ -4795,7 +4799,7 @@ run_closure = function(fn, trace, ...)
                         else
                             if op == 34 then
                             local n = C[pc + 1]
-                            local exprbase = base + maxreg
+                            local exprbase = base + maxreg + 1
                             local nret
                             if n < 0 then
                                 nret = top - (exprbase - 1)
@@ -4825,7 +4829,7 @@ run_closure = function(fn, trace, ...)
                             -- The callee's register window is dead after the
                             -- return. Clear it so host GC does not treat the
                             -- stale slots as roots (weak tables, pooled S).
-                            local clear_to = base + maxreg - 1
+                            local clear_to = base + maxreg
                             for j = top + 1, clear_to do
                                 S[j] = nil
                             end
@@ -4878,7 +4882,7 @@ run_closure = function(fn, trace, ...)
                             K = p.consts
                             U = cur.ups
                             e = cur.env
-                            base = cur.base
+                            base = cur.base - 1
                             maxreg = p.maxreg
                             va = cur.va
                             pc = cur.pc
@@ -4935,7 +4939,7 @@ run_closure = function(fn, trace, ...)
                             local val = S[top]
                             S[top] = nil
                             top = top - 1
-                            local t = S[base + C[pc + 1] - 1]
+                            local t = S[base + C[pc + 1]]
                             t[K[C[pc + 2]]] = val
                             pc = pc + 4
                             else
@@ -4946,8 +4950,8 @@ run_closure = function(fn, trace, ...)
                             local val = S[top]
                             S[top] = nil
                             top = top - 1
-                            local t = S[base + C[pc + 1] - 1]
-                            local key = S[base + C[pc + 2] - 1]
+                            local t = S[base + C[pc + 1]]
+                            local key = S[base + C[pc + 2]]
                             t[key] = val
                             pc = pc + 4
                             elseif op == 41 then
@@ -4960,13 +4964,13 @@ run_closure = function(fn, trace, ...)
                             local val = S[top]
                             S[top] = nil
                             top = top - 1
-                            local t = S[base + C[pc + 1] - 1]
+                            local t = S[base + C[pc + 1]]
                             t[C[pc + 2]] = val
                             pc = pc + 4
                             elseif op == 43 then
-                            local t = S[base + C[pc + 1] - 1]
+                            local t = S[base + C[pc + 1]]
                             local idx = C[pc + 2]
-                            local marker = S[base + C[pc + 3] - 1]
+                            local marker = S[base + C[pc + 3]]
                             local n = top - marker
                             for j = 1, n do
                                 t[idx + j - 1] = S[marker + j]
@@ -4983,7 +4987,7 @@ run_closure = function(fn, trace, ...)
                     else
                         if op < 47 then
                             if op == 44 then
-                            S[base + C[pc + 1] - 1] = top - C[pc + 2]
+                            S[base + C[pc + 1]] = top - C[pc + 2]
                             pc = pc + 4
                             elseif op == 45 then
                             local n = C[pc + 1]
@@ -4993,7 +4997,7 @@ run_closure = function(fn, trace, ...)
                             end
                             pc = pc + 4
                             elseif op == 46 then
-                            local r = base + C[pc + 1] - 1
+                            local r = base + C[pc + 1]
                             local idx = tonumber(S[r])
                             local limit = tonumber(S[r + 1])
                             local step = tonumber(S[r + 2])
@@ -5018,7 +5022,7 @@ run_closure = function(fn, trace, ...)
                         else
                             if op < 49 then
                                 if op == 47 then
-                                local r = base + C[pc + 1] - 1
+                                local r = base + C[pc + 1]
                                 local step = S[r + 2]
                                 local limit = S[r + 1]
                                 local idx = S[r] + step
@@ -5036,7 +5040,7 @@ run_closure = function(fn, trace, ...)
                                 for j = 1, #ud do
                                     local d = ud[j]
                                     if d.instack == 1 then
-                                        ups[j + 4] = S[base + d.idx - 1]
+                                        ups[j + 4] = S[base + d.idx]
                                     else
                                         ups[j + 4] = U[d.idx + 4]
                                     end
@@ -5049,7 +5053,7 @@ run_closure = function(fn, trace, ...)
                                 end
                             else
                                 if op == 49 then
-                                S[base + C[pc + 1] - 1] = S[top - C[pc + 2]]
+                                S[base + C[pc + 1]] = S[top - C[pc + 2]]
                                 pc = pc + 4
                                 elseif op == 50 then
                                 -- `NOP` placeholders survive in functions with a
