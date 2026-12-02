@@ -56,8 +56,8 @@ local closure_info = setmetatable({}, { __mode = "kv" })
 -- The guards fail closed; the caller falls back to the normal CALLD path.
 local TIER2_FAIL = {}
 local tier2_enabled = false
-local function tier2_next_char(fci, str, idx, set, negate, budget)
-    if type(str) ~= "string" or type(idx) ~= "number" or
+local function tier2_next_char(fci, nargs, str, idx, set, negate, budget)
+    if nargs ~= 4 or type(str) ~= "string" or type(idx) ~= "number" or
        type(set) ~= "table" then
         return TIER2_FAIL
     end
@@ -73,6 +73,38 @@ local function tier2_next_char(fci, str, idx, set, negate, budget)
         end
     end
     return #str + 1, used
+end
+
+local function tier2_scanwhite(fci, nargs, str, pos, budget)
+    if nargs ~= 2 or type(str) ~= "string" or type(pos) ~= "number" then
+        return TIER2_FAIL
+    end
+    local find = fci[5] and fci[5].v
+    local sub = fci[6] and fci[6].v
+    if find ~= string.find or sub ~= string.sub then
+        return TIER2_FAIL
+    end
+    if budget and budget <= #str + 1 then return TIER2_FAIL end
+    local used = 0
+    while true do
+        used = used + 1
+        pos = string.find(str, "%S", pos)
+        if not pos then return nil, used end
+        local sub2 = string.sub(str, pos, pos + 1)
+        if sub2 == "\239\187" and
+           string.sub(str, pos + 2, pos + 2) == "\191" then
+            pos = pos + 3
+        elseif sub2 == "//" then
+            pos = string.find(str, "[\n\r]", pos + 2)
+            if not pos then return nil, used end
+        elseif sub2 == "/*" then
+            pos = string.find(str, "*/", pos + 2)
+            if not pos then return nil, used end
+            pos = pos + 2
+        else
+            return pos, used
+        end
+    end
 end
 
 local function proto_sig(cp)
@@ -97,12 +129,149 @@ local function proto_sig(cp)
     return h
 end
 
-local function hybrid_match(cp)
-    if cp.numparams == 4 and not cp.isvararg and
-       proto_sig(cp) == 757936947 then
-        return tier2_next_char
+local STRING_MT = getmetatable("")
+local HOST_FIND, HOST_SUB, HOST_BYTE = string.find, string.sub, string.byte
+local HOST_LOWER, HOST_UPPER = string.lower, string.upper
+local HOST_ABS, HOST_FLOOR = math.abs, math.floor
+
+local function tier2_value(fci, nargs, self, move, budget)
+    if nargs ~= 2 or type(self) ~= "table" or type(move) ~= "table" then
+        return TIER2_FAIL
     end
-    return false
+    local one = fci[5] and fci[5].v
+    local pst = fci[6] and fci[6].v
+    local isl = fci[7] and fci[7].v
+    local A1, H1 = fci[8] and fci[8].v, fci[9] and fci[9].v
+    local A8, H8 = fci[10] and fci[10].v, fci[11] and fci[11].v
+    local Sq = fci[12] and fci[12].v
+    local ifci = closure_info[isl]
+    local special = ifci and ifci[5] and ifci[5].v
+    local board = self.board
+    local kp, ep = self.kp, self.ep
+    if type(one) ~= "number" or type(pst) ~= "table" or
+       type(special) ~= "string" or type(board) ~= "string" or
+       type(kp) ~= "number" or type(ep) ~= "number" or
+       type(A1) ~= "number" or type(H1) ~= "number" or
+       type(A8) ~= "number" or type(H8) ~= "number" or
+       type(Sq) ~= "number" or getmetatable(board) ~= STRING_MT or
+       string.find ~= HOST_FIND or string.sub ~= HOST_SUB or
+       string.lower ~= HOST_LOWER or string.upper ~= HOST_UPPER or
+       math.abs ~= HOST_ABS or math.floor ~= HOST_FLOOR then
+        return TIER2_FAIL
+    end
+    local i, j = move[one], move[one + 1]
+    if type(i) ~= "number" or type(j) ~= "number" then
+        return TIER2_FAIL
+    end
+    local p = string.sub(board, i + one, i + one)
+    local q = string.sub(board, j + one, j + one)
+    local pi = pst[p]
+    if type(pi) ~= "table" or pi[i + one] == nil or
+       pi[j + one] == nil then
+        return TIER2_FAIL
+    end
+    local score = pi[j + one] - pi[i + one]
+    if not string.find(special, q) and string.lower(q) == q then
+        local qt = pst[string.upper(q)]
+        if type(qt) ~= "table" or qt[j + one] == nil then
+            return TIER2_FAIL
+        end
+        score = score + qt[j + one]
+    end
+    if math.abs(j - kp) < 2 then
+        local K = pst.K
+        if type(K) ~= "table" or K[j + one] == nil then
+            return TIER2_FAIL
+        end
+        score = score + K[j + one]
+    end
+    if p == "K" and math.abs(i - j) == 2 then
+        local R = pst.R
+        if type(R) ~= "table" then return TIER2_FAIL end
+        local mid = math.floor((i + j) / 2) + one
+        local rook = (j < i) and (A1 + one) or (H1 + one)
+        if R[mid] == nil or R[rook] == nil then return TIER2_FAIL end
+        score = score + R[mid] - R[rook]
+    end
+    if p == "P" then
+        if A8 <= j and j <= H8 then
+            local Q, P = pst.Q, pst.P
+            if type(Q) ~= "table" or type(P) ~= "table" or
+               Q[j + one] == nil or P[j + one] == nil then
+                return TIER2_FAIL
+            end
+            score = score + Q[j + one] - P[j + one]
+        end
+        if j == ep then
+            local P = pst.P
+            if type(P) ~= "table" or P[j + Sq + one] == nil then
+                return TIER2_FAIL
+            end
+            score = score + P[j + Sq + one]
+        end
+    end
+    if budget and budget <= 1 then return TIER2_FAIL end
+    return score, 1
+end
+
+local function tier2_islower(fci, nargs, s, budget)
+    if nargs ~= 1 or type(s) ~= "string" then return TIER2_FAIL end
+    local special = fci[5] and fci[5].v
+    if type(special) ~= "string" or getmetatable(s) ~= STRING_MT or
+       string.find ~= HOST_FIND or string.lower ~= HOST_LOWER then
+        return TIER2_FAIL
+    end
+    if budget and budget <= 1 then return TIER2_FAIL end
+    if string.find(special, s) then return false, 1 end
+    return string.lower(s) == s, 1
+end
+
+local function tier2_parse_string(fci, nargs, str, i, budget)
+    if nargs ~= 2 or type(str) ~= "string" or type(i) ~= "number" or
+       i < 1 or i % 1 ~= 0 or getmetatable(str) ~= STRING_MT or
+       string.find ~= HOST_FIND or string.sub ~= HOST_SUB or
+       string.byte ~= HOST_BYTE then
+        return TIER2_FAIL
+    end
+    local q = string.find(str, '"', i + 1, true)
+    if not q or string.find(string.sub(str, i + 1, q - 1),
+                            "[%z\1-\31\\]") then
+        return TIER2_FAIL
+    end
+    local used = q - i + 1
+    if budget and budget <= used then return TIER2_FAIL end
+    return string.sub(str, i + 1, q - 1), q + 1, used
+end
+
+local TIER2_TEMPLATES = {
+    [757936947] = { fn = tier2_next_char, nres = 1 },
+    [834456629] = { fn = tier2_scanwhite, nres = 1 },
+    [308010638] = { fn = tier2_parse_string, nres = 2 },
+    [234997255] = { fn = tier2_islower, nres = 1 },
+    [159408586] = { fn = tier2_value, nres = 1 },
+}
+
+local function hybrid_match(cp)
+    if cp.isvararg then return false end
+    return TIER2_TEMPLATES[proto_sig(cp)] or false
+end
+
+local function tier2_try(cp, fci, nargs, nres, a, b, c, d, budget)
+    local t2 = cp.tier2
+    if t2 == nil then
+        t2 = hybrid_match(cp)
+        cp.tier2 = t2
+    end
+    if not t2 then return false end
+    if nres ~= t2.nres and nres ~= 0 and nres ~= -1 then return false end
+    if t2.nres == 2 then
+        local r1, r2, used = t2.fn(fci, nargs, a, b, c, d, budget)
+        if r1 == TIER2_FAIL then return false end
+        return true, r1, r2, used
+    end
+    local r, used = t2.fn(fci, nargs, a, b, c, d, budget)
+    if r == TIER2_FAIL then return false end
+    return true, r, nil, used
 end
 
 -- Special host functions intercepted in CALLD (getfenv, setfenv, error,
@@ -1446,30 +1615,102 @@ run_closure = function(fn, trace, ...)
                 error("stack overflow", 0)
             end
             local cp = fci[1]
-            local t2
-            if tier2_enabled then
-                t2 = cp.tier2
-                if t2 == nil then
-                    t2 = hybrid_match(cp)
-                    cp.tier2 = t2
-                end
-            end
             local t2_done = false
-            if tier2_enabled and t2 and not tail and not cp.isvararg and
-               nargs == 4 and (nres == 0 or nres == 1) then
+            if tier2_enabled and cp.tier2 ~= false and not tail and
+               not cp.isvararg and
+               nargs <= 4 and (nres == 0 or nres == 1 or nres == 2) then
                 trace[1] = pc
-                local r, used = t2(fci, S[fpos + 1], S[fpos + 2],
-                    S[fpos + 3], S[fpos + 4], instructionBudget)
-                if r ~= TIER2_FAIL then
+                local ok, r1, r2, used = tier2_try(cp, fci, nargs, nres,
+                    S[fpos + 1], S[fpos + 2], S[fpos + 3], S[fpos + 4],
+                    instructionBudget)
+                if ok then
                     if instructionBudget then
                         instructionBudget = instructionBudget - (used or 0)
                     end
                     top = ret_sp
                     if nres == 1 then
                         top = top + 1
-                        S[top] = r
+                        S[top] = r1
+                    elseif nres == 2 then
+                        top = top + 2
+                        S[top - 1] = r1
+                        S[top] = r2
                     end
                     pc = pc + 4
+                    t2_done = true
+                end
+            elseif tier2_enabled and cp.tier2 ~= false and tail and
+                   not cp.isvararg and
+                   nargs <= 4 and (nres == 0 or nres == 1 or nres == 2 or
+                                   nres == -1) then
+                trace[1] = pc
+                local ok, r1, r2, used = tier2_try(cp, fci, nargs, nres,
+                    S[fpos + 1], S[fpos + 2], S[fpos + 3], S[fpos + 4],
+                    instructionBudget)
+                if ok then
+                    if instructionBudget then
+                        instructionBudget = instructionBudget - (used or 0)
+                    end
+                    local tn = cp.tier2.nres
+                    local dret = cur.ret_sp
+                    if tn >= 1 then S[dret + 1] = r1 end
+                    if tn >= 2 then S[dret + 2] = r2 end
+                    local wanted = cur.wanted
+                    local keep = tn
+                    if wanted == 0 then
+                        keep = 0
+                    elseif wanted ~= -1 then
+                        keep = wanted
+                        for j = tn + 1, keep do S[dret + j] = nil end
+                    end
+                    top = dret + keep
+                    local clear_to = base + maxreg
+                    for j = top + 1, clear_to do S[j] = nil end
+                    local finished = cur
+                    frames[fi] = nil
+                    fi = fi - 1
+                    if fi == 0 then
+                        active_trace = prev_trace
+                        if pooled then
+                            cur.p = nil
+                            cur.ups = nil
+                            cur.env = nil
+                            cur.cl = nil
+                            cur.va = nil
+                            trace.cur = nil
+                            trace.frames = nil
+                            trace.p = nil
+                            pool_put(pool_ctx, ctx)
+                        end
+                        if top == 0 then return end
+                        if top == 1 then return S[1] end
+                        if top == 2 then return S[1], S[2] end
+                        if top == 3 then return S[1], S[2], S[3] end
+                        return unpack(S, 1, top)
+                    end
+                    if free_frame_count < 64 then
+                        free_frame_count = free_frame_count + 1
+                        finished.p = nil
+                        finished.ups = nil
+                        finished.env = nil
+                        finished.cl = nil
+                        finished.va = nil
+                        finished.callname = nil
+                        finished.callwhat = nil
+                        free_frames[free_frame_count] = finished
+                    end
+                    cur = frames[fi]
+                    trace.cur = cur
+                    trace.fi = fi
+                    p = cur.p
+                    C = p.code
+                    K = p.consts
+                    U = cur.ups
+                    e = cur.env
+                    base = cur.base - 1
+                    maxreg = p.maxreg
+                    va = cur.va
+                    pc = cur.pc
                     t2_done = true
                 end
             end
@@ -3608,6 +3849,27 @@ run_closure = function(fn, trace, ...)
         local a = S[base + C[pc + 2]]
         local nres = C[pc + 4]
         local fci = closure_info[f]
+        local t2_done = false
+        if tier2_enabled and fci and fci[1].tier2 ~= false then
+            local ok, r1, r2, used = tier2_try(fci[1], fci, 1, nres, a,
+                nil, nil, nil, instructionBudget)
+            if ok then
+                if instructionBudget then
+                    instructionBudget = instructionBudget - (used or 0)
+                end
+                if nres == 1 then
+                    top = top + 1
+                    S[top] = r1
+                elseif nres == 2 then
+                    top = top + 2
+                    S[top - 1] = r1
+                    S[top] = r2
+                end
+                pc = pc + 16
+                t2_done = true
+            end
+        end
+        if not t2_done then
         if fci and not fci[1].isvararg and
            (not limits.maxCallDepth or fi < limits.maxCallDepth) then
             local cp = fci[1]
@@ -3670,6 +3932,7 @@ run_closure = function(fn, trace, ...)
             S[top] = a
             pc = pc + 12
         end
+        end
                                 elseif op == 181 then
         local u = C[pc + 1]
         local f = U[u + 4].v
@@ -3677,6 +3940,27 @@ run_closure = function(fn, trace, ...)
         local b = S[base + C[pc + 3]]
         local nres = C[pc + 4]
         local fci = closure_info[f]
+        local t2_done = false
+        if tier2_enabled and fci and fci[1].tier2 ~= false then
+            local ok, r1, r2, used = tier2_try(fci[1], fci, 2, nres, a, b,
+                nil, nil, instructionBudget)
+            if ok then
+                if instructionBudget then
+                    instructionBudget = instructionBudget - (used or 0)
+                end
+                if nres == 1 then
+                    top = top + 1
+                    S[top] = r1
+                elseif nres == 2 then
+                    top = top + 2
+                    S[top - 1] = r1
+                    S[top] = r2
+                end
+                pc = pc + 20
+                t2_done = true
+            end
+        end
+        if not t2_done then
         if fci and not fci[1].isvararg and
            (not limits.maxCallDepth or fi < limits.maxCallDepth) then
             local cp = fci[1]
@@ -3741,6 +4025,7 @@ run_closure = function(fn, trace, ...)
             top = top + 1
             S[top] = b
             pc = pc + 16
+        end
         end
                                 elseif op == 180 then
         local a = S[base + C[pc + 1]]
@@ -3763,6 +4048,27 @@ run_closure = function(fn, trace, ...)
         local b = S[base + C[pc + 3]]
         local nres = C[pc + 4]
         local fci = closure_info[f]
+        local t2_done = false
+        if tier2_enabled and fci and fci[1].tier2 ~= false then
+            local ok, r1, r2, used = tier2_try(fci[1], fci, 2, nres, a, b,
+                nil, nil, instructionBudget)
+            if ok then
+                if instructionBudget then
+                    instructionBudget = instructionBudget - (used or 0)
+                end
+                if nres == 1 then
+                    top = top + 1
+                    S[top] = r1
+                elseif nres == 2 then
+                    top = top + 2
+                    S[top - 1] = r1
+                    S[top] = r2
+                end
+                pc = pc + 20
+                t2_done = true
+            end
+        end
+        if not t2_done then
         if fci and not fci[1].isvararg and
            (not limits.maxCallDepth or fi < limits.maxCallDepth) then
             local cp = fci[1]
@@ -3828,11 +4134,33 @@ run_closure = function(fn, trace, ...)
             S[top] = b
             pc = pc + 16
         end
+        end
                                             elseif op == 184 then
         local f = S[base + C[pc + 1]]
         local a = S[base + C[pc + 2]]
         local nres = C[pc + 4]
         local fci = closure_info[f]
+        local t2_done = false
+        if tier2_enabled and fci and fci[1].tier2 ~= false then
+            local ok, r1, r2, used = tier2_try(fci[1], fci, 1, nres, a,
+                nil, nil, nil, instructionBudget)
+            if ok then
+                if instructionBudget then
+                    instructionBudget = instructionBudget - (used or 0)
+                end
+                if nres == 1 then
+                    top = top + 1
+                    S[top] = r1
+                elseif nres == 2 then
+                    top = top + 2
+                    S[top - 1] = r1
+                    S[top] = r2
+                end
+                pc = pc + 16
+                t2_done = true
+            end
+        end
+        if not t2_done then
         if fci and not fci[1].isvararg and
            (not limits.maxCallDepth or fi < limits.maxCallDepth) then
             local cp = fci[1]
@@ -3894,6 +4222,7 @@ run_closure = function(fn, trace, ...)
             top = top + 1
             S[top] = a
             pc = pc + 12
+        end
         end
                                             else
                                                 error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)

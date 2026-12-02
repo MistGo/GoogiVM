@@ -118,21 +118,33 @@ held-out coverage and Pareto improvement in both `-joff` and `-jon`.
 
 ## Prototype status
 
-An experimental `options.tier2` path is present on this branch. It recognizes
-one exact prototype signature (rxi/json `next_char`) and runs a host template
-with type guards and budget accounting; otherwise it falls back to CALLD.
+An experimental `options.tier2` path is present on this branch. It uses a
+signature registry and runs guarded host templates; a miss falls back to the
+baseline VM with no partial assumptions.
 
-Measured on held-out `-joff`:
+| Prototype | Signature | Results | Notes |
+|---|---:|---:|---|
+| rxi/json `next_char` | `757936947` | 1 | type/table guards |
+| dkjson `scanwhite` | `834456629` | 1 | host `string.find`/`string.sub` guards |
+| rxi/json `parse_string` | `308010638` | 2 | simple-string fast path; escapes/control fall back |
+| sunfish `islower` | `234997255` | 1 | `special` upvalue + host case guards |
+| sunfish `Position:value` | `159408586` | 1 | board/pst/`islower` guards |
 
-| Workload | Speedup |
-|---|---:|
-| `rxi_json` | 1.138x |
-| `dkjson` | 0.995x |
-| `md5` | 1.002x |
-| `inspect` | 0.975x |
-| fast-lib geomean | 1.026x |
+Tier 2 calls support 0-4 arguments, one or two results, and tail calls
+(`nres = -1`) through the same guarded path. A guard failure always executes the
+original function in Tier 0.
 
-The template covers 20% of rxi/json dispatches. The per-call Tier 2 check costs
-about 0-2% on non-covered functions, and the signature is hardcoded for this
-proof. The next step is a signature registry plus templates for the other hot
-prototypes, not merging this signature into the default VM.
+Measured on held-out, `tier2=true`:
+
+| Workload | `-joff` | `-jon` |
+|---|---:|---:|
+| `rxi_json` | 1.632x | 1.864x |
+| `dkjson` | 1.198x | 1.181x |
+| `md5` | 0.993x | 1.005x |
+| `inspect` | 0.975x | 0.905x |
+| fast-lib geomean | **1.269x** | **1.275x** |
+
+`md5` is neutral (no template). `inspect` pays the uncovered-call check and
+small code-layout cost; it is the next target for reducing Tier 2 overhead on
+chunks with no matching prototypes. Default `tier2=false` leaves behavior and
+the test baseline unchanged.
