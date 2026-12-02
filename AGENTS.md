@@ -111,25 +111,6 @@ If `luajit` is unavailable in the environment, run the Lua suite and report that
 
 For a longer explanation, read `TECHNICAL.md`.
 
-## Code search (XERJ, local workspace only)
-
-> This section is specific to the maintainer's machine. XERJ is not a project
-> dependency, and `opencode.json` is gitignored. If the node is not running,
-> fall back to the repository tools and `grep`; do not block on XERJ.
-
-The repo is indexed in a local XERJ node (`http://localhost:9200`, prefix `googivm`), and a local `opencode.json` registers it as the `xerj` MCP server. `opencode.json` is gitignored; `opencode.example.json` is the portable template. Tools are available through Code Mode under `tools.xerj`, for example `tools.xerj.xerj_search({ query: "...", prefix: "googivm" })` and `tools.xerj.xerj_def({ symbol: "run_closure" })`.
-
-Use it before grepping and before reading whole files:
-
-- Unknown location or "how does X work": `xerj_search` returns the matching passage with `file:line`.
-- Exact symbol: `xerj_def` returns the definition site and signature.
-- Field-level or structured questions: call `xerj_map` first to see the real field names.
-- CLI fallback when the tools are unavailable: `xerj search --prefix googivm "<text>"` and `xerj def --prefix googivm <symbol>`.
-
-Keep the index current after large edits with `xerj autoindex . --prefix googivm` (the data directory is `D:\xerj-data`, outside the repo). Start the node if it is not running: `xerj --detach --insecure --data-dir D:\xerj-data`.
-
-Cite the `file:line` you used. Do not cite a hit you have not read.
-
 ## Architecture in one minute
 
 ```text
