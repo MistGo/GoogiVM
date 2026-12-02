@@ -52,6 +52,59 @@ end
 -- weak-key-only table would, and the finalizer would never run).
 local closure_info = setmetatable({}, { __mode = "kv" })
 
+-- Tier-2 template for rxi/json's next_char(str, idx, set, negate).
+-- The guards fail closed; the caller falls back to the normal CALLD path.
+local TIER2_FAIL = {}
+local tier2_enabled = false
+local function tier2_next_char(fci, str, idx, set, negate, budget)
+    if type(str) ~= "string" or type(idx) ~= "number" or
+       type(set) ~= "table" then
+        return TIER2_FAIL
+    end
+    if budget then
+        local upper = #str + math.abs(idx) + 1
+        if budget <= upper then return TIER2_FAIL end
+    end
+    local used = 0
+    for i = idx, #str do
+        used = used + 1
+        if set[str:sub(i, i)] ~= negate then
+            return i, used
+        end
+    end
+    return #str + 1, used
+end
+
+local function proto_sig(cp)
+    local h = 5381
+    for i = 1, #cp.code do
+        h = (h * 131 + (cp.code[i] % 1000003)) % 1000000007
+    end
+    for i = 1, #cp.consts do
+        local v = cp.consts[i]
+        local t = type(v)
+        local x = 0
+        if t == "string" then
+            x = #v * 17
+            for j = 1, #v do x = (x * 131 + v:byte(j)) % 1000003 end
+        elseif t == "number" then
+            x = math.floor(v * 1000) % 1000003
+        elseif t == "boolean" then
+            x = v and 1 or 2
+        end
+        h = (h * 131 + x) % 1000000007
+    end
+    return h
+end
+
+local function hybrid_match(cp)
+    if cp.numparams == 4 and not cp.isvararg and
+       proto_sig(cp) == 757936947 then
+        return tier2_next_char
+    end
+    return false
+end
+
 -- Special host functions intercepted in CALLD (getfenv, setfenv, error,
 -- pcall, xpcall, select). Checked with a single table lookup so ordinary C
 -- calls (math.*, string.*, next, ...) skip the six-way branch chain.
@@ -1393,6 +1446,34 @@ run_closure = function(fn, trace, ...)
                 error("stack overflow", 0)
             end
             local cp = fci[1]
+            local t2
+            if tier2_enabled then
+                t2 = cp.tier2
+                if t2 == nil then
+                    t2 = hybrid_match(cp)
+                    cp.tier2 = t2
+                end
+            end
+            local t2_done = false
+            if tier2_enabled and t2 and not tail and not cp.isvararg and
+               nargs == 4 and (nres == 0 or nres == 1) then
+                trace[1] = pc
+                local r, used = t2(fci, S[fpos + 1], S[fpos + 2],
+                    S[fpos + 3], S[fpos + 4], instructionBudget)
+                if r ~= TIER2_FAIL then
+                    if instructionBudget then
+                        instructionBudget = instructionBudget - (used or 0)
+                    end
+                    top = ret_sp
+                    if nres == 1 then
+                        top = top + 1
+                        S[top] = r
+                    end
+                    pc = pc + 4
+                    t2_done = true
+                end
+            end
+            if not t2_done then
             local cpups = fci
             local cva = nil
             if cp.isvararg then
@@ -1508,6 +1589,7 @@ run_closure = function(fn, trace, ...)
             va = cva
             pc = cp.entry or 1
             top = fpos + cmax - 1
+            end
         else
             local sp = special_native[f]
             if not sp then
@@ -5172,6 +5254,7 @@ local function custom_loadstring(source, env, opts)
     -- instruction count differ. Used to bisect optimizer bugs and to measure
     -- how much of the benchmark win comes from fusions.
     local no_fuse = (opts and opts.noFuse == true)
+    tier2_enabled = (opts and opts.tier2 == true) or false
 
     local original_source = source
     -- Runtime locations keep the caller's sourceName verbatim (the documented

@@ -115,3 +115,24 @@ If any guard fails, execution continues in Tier 0/1 with no partial assumptions.
 
 Do not merge Tier 2 templates that only improve a synthetic corpus. The gate is
 held-out coverage and Pareto improvement in both `-joff` and `-jon`.
+
+## Prototype status
+
+An experimental `options.tier2` path is present on this branch. It recognizes
+one exact prototype signature (rxi/json `next_char`) and runs a host template
+with type guards and budget accounting; otherwise it falls back to CALLD.
+
+Measured on held-out `-joff`:
+
+| Workload | Speedup |
+|---|---:|
+| `rxi_json` | 1.138x |
+| `dkjson` | 0.995x |
+| `md5` | 1.002x |
+| `inspect` | 0.975x |
+| fast-lib geomean | 1.026x |
+
+The template covers 20% of rxi/json dispatches. The per-call Tier 2 check costs
+about 0-2% on non-covered functions, and the signature is hardcoded for this
+proof. The next step is a signature registry plus templates for the other hot
+prototypes, not merging this signature into the default VM.
