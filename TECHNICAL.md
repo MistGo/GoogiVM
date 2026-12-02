@@ -52,7 +52,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 
 ---
 
-## 4. Bytecode & Superinstructions (Opcodes 1-247, 184 fused slots defined)
+## 4. Bytecode & Superinstructions (Opcodes 1-247, 185 fused slots defined)
 
 ### Base Opcodes (`1–51`)
 
@@ -68,7 +68,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 | `36–43` | `NEWTABLE`, `FIELD`, `INDEX`, `SETFIELD`, `SETINDEX`, `SELF`, `SETLIST`, `SETLISTMULTI` | Table creation, reads, writes, methods, and array initializers |
 | `44–50` | `MARK`, `POP`, `FORPREP`, `FORLOOP`, `CLOSURE`, `PEEK`, `NOP` | Multi-return markers, numeric `for`, closures, and stack helpers |
 
-### Fused Superinstructions (`52-247`, 184 defined)
+### Fused Superinstructions (`52-247`, 185 defined)
 
 `optimize_code(co, n)` runs after a function is compiled. **It never shifts instruction addresses:** it overwrites the first instruction of a matched pattern and marks the remaining `len - 1` instruction slots in `dead[]`. The VM advances `pc` by `4 * len` (e.g., `+8`, `+12`, `+16`, `+20`, `+24`, `+32`, `+36`, `+40`, `+48`, `+52`, `+56`, `+60`, `+72`, `+96`, `+144`, or `+288`).
 
@@ -88,6 +88,7 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `107` | `ASSIGN_UV_K` | `u = u <op> k` for an upvalue (a closure counter or accumulator): `GETUPVAL` + `PUSH_OP_KS` + `SETUPVAL` in one dispatch |
 | `108` | `JMPF_CMP_FIELD_R` | `t[k] <cmp> r` as one branch (`if self.balance >= x then`); the operand is a register or a constant |
 | `109` | `FORLOOP_MOD_ADD_MUL_RK` | Whole-loop fast path for `for i = ... do acc = (acc + i * k) % m end`: the body is one fused `ASSIGN_MOD_ADD_MUL_RK` immediately before the back-edge, so the remaining iterations run in one host loop. Non-numeric or aliased control registers fall back to one iteration |
+| `120` | `FORLOOP_SELECT_ADD` | Whole-loop fast path for `for i = ... do acc = acc + select(i, ...) end`: the body is `GETLOCAL acc; CALL_SELECT_V; ADD; SETLOCAL acc` immediately before the back-edge. The handler verifies the host `select` and positive integer indexes, then reads the vararg table directly. A non-host `select`, fractional/negative index or aliased control register falls back to one iteration |
 | `102–103` | `JMPF_LOCAL`, `JMPNIL_LOCAL` | Zero-stack local tests |
 | `110–119`, `142`, `145–146` | `FORLOOP_MOV`, `FORLOOP_CELL`, `FORLOOP_ADD_RR`/`RK`/`INDEX`, `FORLOOP_SETINDEX_RR`/`RK`, `FORLOOP_SUB_RR`/`RK`, `JMPF_MOD_EQ_K`, `JMPF_MOD_RR_EQ_K`, `FORLOOP_MOD_RR_EQ_K`, `FORLOOP_NEWTABLE_SETINDEX_R` | Numeric `for` step fused with loop-variable copy and the first loop-body statement/branch, plus `x % d == k` branches. The body advance lives in the body's dead slot, so `t[i] = { field = v }` can carry the trailing `CLEARREG` (44 numbers) or not (40). The `FORLOOP_ADD_*`, `FORLOOP_SETINDEX_*` and `FORLOOP_SETTRUE` handlers also run the remaining iterations in one host loop when the fused body is the whole loop body |
 | `132–133` | `TFOR_2`, `TFOR_1` | Full generic `for` header fused into 1 dispatch; runs `ipairs` and `pairs`/`next` directly in-VM without per-iteration function call overhead |
@@ -137,7 +138,7 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `226–227` | `INDEX_FIELD`, `ASSIGN_INDEX_FIELD` | `t[k].field` read, and `dest = dest + t[k].field`, each in one dispatch |
 | `228–229` | `CALL_GF_3`, `CALL_GF_S1` | Three-argument global-field call, and a global-field call whose single argument is the result of a fused arithmetic instruction (`math.floor(i / 3)`) |
 | `230` | `JMPNNIL_LOCAL` | `x ~= nil` branch; `JMPNIL_LOCAL` covers `x == nil` and may now carry its slot count in `C` |
-| `95` | `CALL_SELECT_V` | `select(k, ...)` answered straight from the vararg table — no `VARARG` expansion, so a `select(i, ...)` loop is O(n) instead of O(n²). Uses a retired number, like `CLEARREG`; a non-host `select` falls back to the ordinary call path |
+| `95` | `CALL_SELECT_V` | `select(k, ...)` answered straight from the vararg table — no `VARARG` expansion, so a `select(i, ...)` loop is O(n) instead of O(n²). Integer indexes skip `math.floor`/`math.ceil`, and the single-result form writes the slot directly. Uses a retired number, like `CLEARREG`; a non-host `select` falls back to the ordinary call path |
 | `96–97` | `PUSH_CALL_FN`, `ASSIGN_MUL_ADD_K` | `GETLOCAL`/`GETUPVAL`/`GETGLOBAL` + `MARK` in one dispatch (the callee is pushed and its stack slot recorded), and the float update `dest = src * k1 + k2` from `MUL_RK` + `PUSH_OP_KS` + `SETLOCAL` |
 | `231–233` | `CALL_G_RR1`, `CALL_G_RR2`, `CALL_UV_S1` | Direct call of a global function with one or two register arguments (`next(t, k)`), and of an upvalue with a single expression argument (`fib(n - 1)`), both in one dispatch |
 | `234` | `TAIL_CALL_UV3` | `return f(a, b, c)` for an upvalue `f`: the three arguments (register, constant or fused arithmetic), the callee push and the in-place frame switch all run in one dispatch. A vararg or native callee, a depth-limited call or `maxArgs` below three falls back to the ordinary `CALLD` tail path |
@@ -158,7 +159,7 @@ registers once at the loop exit rather than once per iteration.
 
 ### Leaf-Function Inlining
 
-`compile_funcbody` keeps an unoptimized `rawcode` copy and marks a prototype `simple` when it has no branches, calls, cells or locals, its body is a straight-line arithmetic `return`, and its upvalues — if any — each capture a local of the *enclosing* function. At a call site whose target is a known local function (`func_idx`), the compiler expands the raw instructions directly into the caller: parameter reads are remapped to the caller's argument registers (or constants), `GETUPVAL`/`SETUPVAL` become `GETCELL`/`SETCELL` on the captured local (the same cell every other closure sees), `LOADK` indices are merged into the caller's constant table, and the final `RET 1` is simply omitted so the value stays on the caller stack. Inlining an upvalue-bearing closure is only attempted when the callee is a local of the calling function, never when it arrives as an upvalue, because the captured local would belong to a different frame. If the first constant survives to a final `DIV` as the numerator, it is folded into `DIV_K` instead of being pushed. Inlined instructions keep the callee's line numbers for tracebacks. A caller that contains inlined code is marked `has_inline`; calls to it are compiled with `CALLD` C = 2 instead of the tail-call marker 1, so the frame is retained and an inlined error still produces an `at file:line` frame. Ranges `95-101`, `104-108` and `120-131` are retired: they were folded into `ASSIGN_*` (154-156) and `JMPF_CMP_*` (151-153). Slot `109` is now the loop-wide `FORLOOP_MOD_ADD_MUL_RK`.
+`compile_funcbody` keeps an unoptimized `rawcode` copy and marks a prototype `simple` when it has no branches, calls, cells or locals, its body is a straight-line arithmetic `return`, and its upvalues — if any — each capture a local of the *enclosing* function. At a call site whose target is a known local function (`func_idx`), the compiler expands the raw instructions directly into the caller: parameter reads are remapped to the caller's argument registers (or constants), `GETUPVAL`/`SETUPVAL` become `GETCELL`/`SETCELL` on the captured local (the same cell every other closure sees), `LOADK` indices are merged into the caller's constant table, and the final `RET 1` is simply omitted so the value stays on the caller stack. Inlining an upvalue-bearing closure is only attempted when the callee is a local of the calling function, never when it arrives as an upvalue, because the captured local would belong to a different frame. If the first constant survives to a final `DIV` as the numerator, it is folded into `DIV_K` instead of being pushed. Inlined instructions keep the callee's line numbers for tracebacks. A caller that contains inlined code is marked `has_inline`; calls to it are compiled with `CALLD` C = 2 instead of the tail-call marker 1, so the frame is retained and an inlined error still produces an `at file:line` frame. Ranges `95-101`, `104-108` and `121-131` are retired: they were folded into `ASSIGN_*` (154-156) and `JMPF_CMP_*` (151-153). Slot `109` is the loop-wide `FORLOOP_MOD_ADD_MUL_RK`; slot `120` is `FORLOOP_SELECT_ADD`.
 
 ---
 

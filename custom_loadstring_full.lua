@@ -144,7 +144,7 @@ local FOP = {
     FORLOOP_ADD_INDEX = 114,
     FORLOOP_SETINDEX_RR = 115, FORLOOP_SETINDEX_RK = 116,
     FORLOOP_SUB_RR = 117, FORLOOP_SUB_RK = 118,
-    JMPF_MOD_EQ_K = 119,
+    JMPF_MOD_EQ_K = 119, FORLOOP_SELECT_ADD = 120,
 
     TFOR_2 = 132,
     TFOR_1 = 133,
@@ -2342,7 +2342,14 @@ run_closure = function(fn, trace, ...)
             else
                 local idx
                 if type(k) == "number" then
-                    local kk = (k < 0) and math.ceil(k) or math.floor(k)
+                    local kk
+                    if k % 1 == 0 then
+                        kk = k
+                    elseif k < 0 then
+                        kk = math.ceil(k)
+                    else
+                        kk = math.floor(k)
+                    end
                     if kk < 0 then idx = nv + kk + 1 else idx = kk end
                 else
                     last_native_fn = f
@@ -2353,7 +2360,14 @@ run_closure = function(fn, trace, ...)
                     last_native_fn = f
                     error("bad argument #1 to 'select' (index out of range)", 0)
                 end
-                if nres ~= 0 then
+                if nres == 1 then
+                    top = top + 1
+                    if idx <= nv then
+                        S[top] = va[idx]
+                    else
+                        S[top] = nil
+                    end
+                elseif nres ~= 0 then
                     local count = nv - idx + 1
                     if count < 0 then count = 0 end
                     local want = nres
@@ -2603,7 +2617,7 @@ run_closure = function(fn, trace, ...)
                                 end
                             else
                                 if op < 133 then
-                                    if op < 117 then
+                                    if op < 118 then
                                         if op < 114 then
                                             if op == 113 then
         local r = base + C[pc + 1]
@@ -2701,7 +2715,8 @@ run_closure = function(fn, trace, ...)
                                                 error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
                                             end
                                         else
-                                            if op == 114 then
+                                            if op < 116 then
+                                                if op == 114 then
         local r = base + C[pc + 1]
         local step = S[r + 2]
         local limit = S[r + 1]
@@ -2764,7 +2779,7 @@ run_closure = function(fn, trace, ...)
         else
             pc = pc + 4
         end
-                                            elseif op == 115 then
+                                                elseif op == 115 then
         local r = base + C[pc + 1]
         local step = S[r + 2]
         local limit = S[r + 1]
@@ -2825,7 +2840,11 @@ run_closure = function(fn, trace, ...)
         else
             pc = pc + 4
         end
-                                            elseif op == 116 then
+                                                else
+                                                    error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                                end
+                                            else
+                                                if op == 116 then
         local r = base + C[pc + 1]
         local step = S[r + 2]
         local limit = S[r + 1]
@@ -2844,8 +2863,28 @@ run_closure = function(fn, trace, ...)
         else
             pc = pc + 4
         end
-                                            else
-                                                error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                                elseif op == 117 then
+        local r = base + C[pc + 1]
+        local step = S[r + 2]
+        local limit = S[r + 1]
+        local idx = S[r] + step
+        if (step > 0 and idx <= limit) or
+           (step < 0 and idx >= limit) then
+            S[r] = idx
+            S[base + C[pc + 2]] = idx
+            local b = C[pc + 3]
+            trace[1] = b
+            local a = base + C[b + 1]
+            local b2 = base + C[b + 2]
+            S[a] = S[a] - S[b2]
+            local nxt = b + 16
+            if nxt ~= pc then pc = nxt end
+        else
+            pc = pc + 4
+        end
+                                                else
+                                                    error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                                end
                                             end
                                         end
                                     else
@@ -2910,6 +2949,80 @@ run_closure = function(fn, trace, ...)
         else
             pc = C[pc + 14]
         end
+                                        elseif op == 120 then
+        -- `for ... do acc = acc + select(i, ...) end`: the body is
+        -- GETLOCAL acc; CALL_SELECT_V; ADD; SETLOCAL acc immediately before
+        -- this back-edge. Run the remaining iterations in one host loop.
+        local r = base + C[pc + 1]
+        local step = S[r + 2]
+        local limit = S[r + 1]
+        local idx = S[r] + step
+        if (step > 0 and idx <= limit) or
+           (step < 0 and idx >= limit) then
+            local var = base + C[pc + 2]
+            local b = C[pc + 3]
+            local acc = base + C[b + 1]
+            local nv = va and va.n or 0
+            local safe = e[K[C[b + 5]]] == select and
+                getmetatable and getmetatable(e) == nil and
+                type(S[acc]) == "number" and limit <= nv
+            if safe then
+                local j = idx
+                while j <= limit do
+                    if type(va[j]) ~= "number" then
+                        safe = false
+                        break
+                    end
+                    j = j + step
+                end
+            end
+            if C[b + 6] == C[pc + 2] and C[b + 7] == 1 and
+               C[b + 28] == 5 and C[b + 29] == C[b + 1] and
+               step > 0 and idx >= 1 and
+               step % 1 == 0 and idx % 1 == 0 and
+               (acc < r or acc > r + 2) and acc ~= var and safe then
+                trace[1] = b + 24
+                local j = idx
+                local last = idx - step
+                if step > 0 then
+                    while j <= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        S[acc] = S[acc] +
+                            ((j <= nv) and va[j] or nil)
+                        last = j
+                        j = j + step
+                    end
+                else
+                    while j >= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        S[acc] = S[acc] +
+                            ((j <= nv) and va[j] or nil)
+                        last = j
+                        j = j + step
+                    end
+                end
+                S[r] = last
+                pc = pc + 4
+            else
+                S[r] = idx
+                S[var] = idx
+                pc = b
+            end
+        else
+            pc = pc + 4
+        end
                                         elseif op == 118 then
         local r = base + C[pc + 1]
         local step = S[r + 2]
@@ -2923,25 +3036,6 @@ run_closure = function(fn, trace, ...)
             trace[1] = b
             local a = base + C[b + 1]
             S[a] = S[a] - K[C[b + 2]]
-            local nxt = b + 16
-            if nxt ~= pc then pc = nxt end
-        else
-            pc = pc + 4
-        end
-                                        elseif op == 117 then
-        local r = base + C[pc + 1]
-        local step = S[r + 2]
-        local limit = S[r + 1]
-        local idx = S[r] + step
-        if (step > 0 and idx <= limit) or
-           (step < 0 and idx >= limit) then
-            S[r] = idx
-            S[base + C[pc + 2]] = idx
-            local b = C[pc + 3]
-            trace[1] = b
-            local a = base + C[b + 1]
-            local b2 = base + C[b + 2]
-            S[a] = S[a] - S[b2]
             local nxt = b + 16
             if nxt ~= pc then pc = nxt end
         else
@@ -8074,7 +8168,14 @@ local function custom_loadstring(source, env, opts)
                     if valid_mv and bt >= 1 and bt + 16 <= n and not dead[bt] then
                         local bop = co[bt]
                         local fused, nxt
-                        if bop == FOP.ASSIGN_MOD_ADD_MUL_RK and bt + 32 == pc then
+                        if bop == GETLOCAL and bt + 32 == pc and
+                           co[bt + 4] == FOP.CALL_SELECT_V and
+                           co[bt + 24] == ADD and co[bt + 28] == SETLOCAL and
+                           co[bt + 29] == co[bt + 1] and
+                           co[bt + 6] == co[pc + 2] and
+                           co[bt + 7] == 1 then
+                            fused, nxt = FOP.FORLOOP_SELECT_ADD, bt + 32
+                        elseif bop == FOP.ASSIGN_MOD_ADD_MUL_RK and bt + 32 == pc then
                             fused, nxt = FOP.FORLOOP_MOD_ADD_MUL_RK, bt + 32
                         elseif bop == FOP.ASSIGN_RR and co[bt + 4] == 13 then
                             fused, nxt = FOP.FORLOOP_ADD_RR, bt + 16

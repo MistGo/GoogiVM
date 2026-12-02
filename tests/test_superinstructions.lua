@@ -29,6 +29,7 @@ return function(t)
         end
         local checks = {
             { 109, "FORLOOP_MOD_ADD_MUL_RK", "local s=0 for i=1,3 do s=(s+i*3)%1000003 end return s" },
+            { 120, "FORLOOP_SELECT_ADD", "local function sum(...) local s=0 local n=select('#',...) for i=1,n do s=s+select(i,...) end return s end return sum(1,2,3)" },
             { 110, "FORLOOP_MOV", "local t={} for i=1,3 do t[i]=i+1 end return t" },
             { 112, "FORLOOP_ADD_RR", "local s=0 for i=1,3 do s=s+i end return s" },
             { 115, "FORLOOP_SETINDEX_RR", "local t={} for i=1,3 do t[i]=i end return t" },
@@ -1753,5 +1754,42 @@ return #log, table.concat(log, ",")
             "local s=0 for i=1,1000000 do s=s+i end return s",
             t.env, { maxInstructions = 1000 }))
         t:check(not pcall(f), "maxInstructions must abort a whole-loop fast path")
+    end
+
+    -- `s = s + select(i, ...)` whole-loop fast path.
+    t:expect1([[
+local function sum(...)
+    local s = 0
+    local n = select("#", ...)
+    for i = 1, n do s = s + select(i, ...) end
+    return s
+end
+return sum(1, 2, 3, 4, 5)
+]], 15)
+    -- Lua 5.4's native select rejects fractional indexes; the LuaJIT/Lua 5.1
+    -- reference accepts them, so keep these differential checks on that host.
+    if setfenv then
+        t:compare([[
+local s = 0
+for i = 1.5, 5, 0.5 do s = s + select(i, 1, 2, 3, 4, 5) end
+return s
+]])
+    end
+    t:compare([[
+local s = 0
+for i = 5, 1, -1 do s = s + select(i, 1, 2, 3, 4, 5) end
+return s
+]])
+    t:compare([[
+local s = 0
+for i = 1, 3 do s = s + select(i, 1) end
+return s
+]])
+    if setfenv then
+        t:compare([[
+local s = 0
+for i = 1, 3 do s = s + select(i, 1, 2, 3) end
+return s
+]], { select = function(k) return k * 10 end })
     end
 end
