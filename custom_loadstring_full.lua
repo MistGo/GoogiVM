@@ -360,6 +360,7 @@ local FOP = {
 
     -- 104-109 and 120-131 were folded into JMPF_CMP_* (151-153).
 
+    FORLOOP_MOD_ADD_MUL_RK = 109,
     FORLOOP_MOV = 110, FORLOOP_CELL = 111,
     FORLOOP_ADD_RR = 112, FORLOOP_ADD_RK = 113,
     FORLOOP_ADD_INDEX = 114,
@@ -2579,9 +2580,9 @@ run_closure = function(fn, trace, ...)
                             end
                         end
                     else
-                        if op < 106 then
-                            if op < 102 then
-                                if op < 98 then
+                        if op < 107 then
+                            if op < 103 then
+                                if op < 99 then
                                     if op < 95 then
                                         if op == 93 then
         local t = S[base + C[pc + 1]]
@@ -2617,6 +2618,31 @@ run_closure = function(fn, trace, ...)
         S[top] = f
         S[base + C[pc + 3]] = top
         pc = pc + 8
+                                        elseif op == 98 then
+        -- `t1[k1] <cmp> t2[k2]`, branch form.
+        local a = S[base + C[pc + 1]]
+        local b = S[base + C[pc + 4]]
+        local va = a[K[C[pc + 2]]]
+        local vb = b[K[C[pc + 5]]]
+        local cop = C[pc + 6]
+        local v
+        if cop == 25 then if type(va) == "number" and type(vb) == "number" then v = va < vb else v = compare_op(25, va, vb) end
+        elseif cop == 26 then if type(va) == "number" and type(vb) == "number" then v = va <= vb else v = compare_op(26, va, vb) end
+        elseif cop == 27 then if type(va) == "number" and type(vb) == "number" then v = va > vb else v = compare_op(27, va, vb) end
+        elseif cop == 28 then if type(va) == "number" and type(vb) == "number" then v = va >= vb else v = compare_op(28, va, vb) end
+        elseif cop == 23 then v = va == vb
+        else v = va ~= vb end
+        if not v then
+            pc = C[pc + 3]
+        else
+            pc = pc + 24
+        end
+                                        elseif op == 97 then
+        -- dest = src * k1 + k2 (float update).
+        local src = base + C[pc + 2]
+        S[base + C[pc + 1]] =
+            S[src] * K[C[pc + 3]] + K[C[pc + 4]]
+        pc = pc + 24
                                         elseif op == 95 then
         -- `select(k, ...)`: answer from the
         -- vararg table instead of expanding
@@ -2680,37 +2706,12 @@ run_closure = function(fn, trace, ...)
             end
             pc = pc + 16
         end
-                                        elseif op == 97 then
-        -- dest = src * k1 + k2 (float update).
-        local src = base + C[pc + 2]
-        S[base + C[pc + 1]] =
-            S[src] * K[C[pc + 3]] + K[C[pc + 4]]
-        pc = pc + 24
                                         else
                                             error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
                                         end
                                     end
                                 else
-                                    if op == 98 then
-        -- `t1[k1] <cmp> t2[k2]`, branch form.
-        local a = S[base + C[pc + 1]]
-        local b = S[base + C[pc + 4]]
-        local va = a[K[C[pc + 2]]]
-        local vb = b[K[C[pc + 5]]]
-        local cop = C[pc + 6]
-        local v
-        if cop == 25 then if type(va) == "number" and type(vb) == "number" then v = va < vb else v = compare_op(25, va, vb) end
-        elseif cop == 26 then if type(va) == "number" and type(vb) == "number" then v = va <= vb else v = compare_op(26, va, vb) end
-        elseif cop == 27 then if type(va) == "number" and type(vb) == "number" then v = va > vb else v = compare_op(27, va, vb) end
-        elseif cop == 28 then if type(va) == "number" and type(vb) == "number" then v = va >= vb else v = compare_op(28, va, vb) end
-        elseif cop == 23 then v = va == vb
-        else v = va ~= vb end
-        if not v then
-            pc = C[pc + 3]
-        else
-            pc = pc + 24
-        end
-                                    elseif op == 99 then
+                                    if op == 99 then
         -- `t1[k1] <cmp> t2[k2]`, value form.
         local a = S[base + C[pc + 1]]
         local b = S[base + C[pc + 4]]
@@ -2727,6 +2728,12 @@ run_closure = function(fn, trace, ...)
         top = top + 1
         S[top] = v
         pc = pc + 20
+                                    elseif op == 102 then
+        if not S[base + C[pc + 1]] then
+            pc = C[pc + 2]
+        else
+            pc = pc + 8
+        end
                                     elseif op == 100 then
         -- `t[k] = (t[k] or k0) + k1`
         local t = S[base + C[pc + 1]]
@@ -2778,12 +2785,24 @@ run_closure = function(fn, trace, ...)
         S[top] = t[k]
         S[base + C[pc + 3]] = top
         pc = pc + 16
-                                elseif op == 102 then
-        if not S[base + C[pc + 1]] then
-            pc = C[pc + 2]
-        else
-            pc = pc + 8
-        end
+                                elseif op == 106 then
+        -- `self.f = self.f <op> x`
+        local t = S[base + C[pc + 1]]
+        local k = K[C[pc + 2]]
+        local v = t[k]
+        local od = C[pc + 3]
+        local y = (od > 0) and S[base + od]
+                    or K[-od]
+        local kind = C[pc + 4]
+        if kind == 13 then v = v + y
+        elseif kind == 14 then v = v - y
+        elseif kind == 15 then v = v * y
+        elseif kind == 16 then v = v / y
+        elseif kind == 17 then v = v % y
+        elseif kind == 18 then v = v ^ y
+        else v = v .. y end
+        t[k] = v
+        pc = pc + 28
                                 elseif op == 103 then
         if S[base + C[pc + 1]] == nil then
             pc = C[pc + 2]
@@ -2823,24 +2842,6 @@ run_closure = function(fn, trace, ...)
         else v = v .. K[C[pc + 2]] end
         u.v = v
         pc = pc + 16
-                                elseif op == 106 then
-        -- `self.f = self.f <op> x`
-        local t = S[base + C[pc + 1]]
-        local k = K[C[pc + 2]]
-        local v = t[k]
-        local od = C[pc + 3]
-        local y = (od > 0) and S[base + od]
-                    or K[-od]
-        local kind = C[pc + 4]
-        if kind == 13 then v = v + y
-        elseif kind == 14 then v = v - y
-        elseif kind == 15 then v = v * y
-        elseif kind == 16 then v = v / y
-        elseif kind == 17 then v = v % y
-        elseif kind == 18 then v = v ^ y
-        else v = v .. y end
-        t[k] = v
-        pc = pc + 28
                                 elseif op == 108 then
         -- `t[k] <cmp> r`, branch form
         local t = S[base + C[pc + 1]]
@@ -2860,6 +2861,65 @@ run_closure = function(fn, trace, ...)
             pc = C[pc + 3]
         else
             pc = pc + 20
+        end
+                                elseif op == 109 then
+        -- `for ... do acc = (acc + i * k) % m end`: the body is one fused
+        -- ASSIGN_MOD_ADD_MUL_RK immediately before this loop, so the remaining
+        -- iterations can run in one host loop.
+        local r = base + C[pc + 1]
+        local step = S[r + 2]
+        local limit = S[r + 1]
+        local idx = S[r] + step
+        if (step > 0 and idx <= limit) or
+           (step < 0 and idx >= limit) then
+            local var = base + C[pc + 2]
+            local b = C[pc + 3]
+            local a = base + C[b + 1]
+            local src = base + C[b + 2]
+            local mod = K[C[b + 3]]
+            local mul = K[C[b + 4]]
+            if (a < r or a > r + 2) and (src < r or src > r + 2) and
+               type(S[a]) == "number" and type(S[src]) == "number" and
+               type(mod) == "number" and type(mul) == "number" then
+                trace[1] = b
+                local j = idx
+                local last = idx - step
+                if step > 0 then
+                    while j <= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        S[a] = (S[a] + S[src] * mul) % mod
+                        last = j
+                        j = j + step
+                    end
+                else
+                    while j >= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        S[a] = (S[a] + S[src] * mul) % mod
+                        last = j
+                        j = j + step
+                    end
+                end
+                S[r] = last
+                pc = pc + 4
+            else
+                S[r] = idx
+                S[var] = idx
+                pc = b
+            end
+        else
+            pc = pc + 4
         end
                                 else
                                     error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
@@ -2893,15 +2953,57 @@ run_closure = function(fn, trace, ...)
         local idx = S[r] + step
         if (step > 0 and idx <= limit) or
            (step < 0 and idx >= limit) then
-            S[r] = idx
-            S[base + C[pc + 2]] = idx
+            local var = base + C[pc + 2]
             local b = C[pc + 3]
-            trace[1] = b
             local a = base + C[b + 1]
             local b2 = base + C[b + 2]
-            S[a] = S[a] + S[b2]
             local nxt = b + 16
-            if nxt ~= pc then pc = nxt end
+            -- The fused body is the whole loop body only when it is directly
+            -- before this FORLOOP. For numeric, non-control registers the
+            -- remaining iterations are pure arithmetic and can run in one
+            -- host loop instead of one dispatch per iteration.
+            if nxt == pc and
+               (a < r or a > r + 2) and (b2 < r or b2 > r + 2) and
+               type(S[a]) == "number" and type(S[b2]) == "number" then
+                trace[1] = b
+                local j = idx
+                local last = idx - step
+                if step > 0 then
+                    while j <= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        S[a] = S[a] + S[b2]
+                        last = j
+                        j = j + step
+                    end
+                else
+                    while j >= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        S[a] = S[a] + S[b2]
+                        last = j
+                        j = j + step
+                    end
+                end
+                S[r] = last
+                pc = pc + 4
+            else
+                S[r] = idx
+                S[var] = idx
+                trace[1] = b
+                S[a] = S[a] + S[b2]
+                if nxt ~= pc then pc = nxt end
+            end
         else
             pc = pc + 4
         end
@@ -2929,16 +3031,59 @@ run_closure = function(fn, trace, ...)
         local idx = S[r] + step
         if (step > 0 and idx <= limit) or
            (step < 0 and idx >= limit) then
-            S[r] = idx
-            S[base + C[pc + 2]] = idx
+            local var = base + C[pc + 2]
             local b = C[pc + 3]
-            trace[1] = b
             local a = base + C[b + 1]
-            local t = S[base + C[b + 2]]
-            local k = S[base + C[b + 3]]
-            S[a] = S[a] + t[k]
+            local bt = base + C[b + 2]
+            local kr = base + C[b + 3]
             local nxt = b + 24
-            if nxt ~= pc then pc = nxt end
+            if nxt == pc and bt ~= var and
+               (a < r or a > r + 2) and (bt < r or bt > r + 2) and
+               (kr < r or kr > r + 2) and
+               type(S[a]) == "number" and type(S[bt]) == "table" then
+                trace[1] = b
+                local j = idx
+                local last = idx - step
+                if step > 0 then
+                    while j <= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        local t = S[bt]
+                        S[a] = S[a] + t[S[kr]]
+                        last = j
+                        j = j + step
+                    end
+                else
+                    while j >= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        local t = S[bt]
+                        S[a] = S[a] + t[S[kr]]
+                        last = j
+                        j = j + step
+                    end
+                end
+                S[r] = last
+                pc = pc + 4
+            else
+                S[r] = idx
+                S[var] = idx
+                trace[1] = b
+                local t = S[bt]
+                local k = S[kr]
+                S[a] = S[a] + t[k]
+                if nxt ~= pc then pc = nxt end
+            end
         else
             pc = pc + 4
         end
@@ -2949,15 +3094,57 @@ run_closure = function(fn, trace, ...)
         local idx = S[r] + step
         if (step > 0 and idx <= limit) or
            (step < 0 and idx >= limit) then
-            S[r] = idx
-            S[base + C[pc + 2]] = idx
+            local var = base + C[pc + 2]
             local b = C[pc + 3]
-            trace[1] = b
-            local t = S[base + C[b + 1]]
-            local k = S[base + C[b + 2]]
-            t[k] = S[base + C[b + 3]]
+            local bt = base + C[b + 1]
+            local kr = base + C[b + 2]
+            local vr = base + C[b + 3]
             local nxt = b + 24
-            if nxt ~= pc then pc = nxt end
+            if nxt == pc and bt ~= var and
+               (bt < r or bt > r + 2) and (kr < r or kr > r + 2) and
+               (vr < r or vr > r + 2) and type(S[bt]) == "table" then
+                trace[1] = b
+                local j = idx
+                local last = idx - step
+                if step > 0 then
+                    while j <= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        local t = S[bt]
+                        t[S[kr]] = S[vr]
+                        last = j
+                        j = j + step
+                    end
+                else
+                    while j >= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        local t = S[bt]
+                        t[S[kr]] = S[vr]
+                        last = j
+                        j = j + step
+                    end
+                end
+                S[r] = last
+                pc = pc + 4
+            else
+                S[r] = idx
+                S[var] = idx
+                trace[1] = b
+                local t = S[bt]
+                t[S[kr]] = S[vr]
+                if nxt ~= pc then pc = nxt end
+            end
         else
             pc = pc + 4
         end
@@ -4379,13 +4566,50 @@ run_closure = function(fn, trace, ...)
         local idx = S[r] + step
         if (step > 0 and idx <= limit) or
            (step < 0 and idx >= limit) then
-            S[r] = idx
-            S[base + C[pc + 2]] = idx
+            local var = base + C[pc + 2]
             local body = C[pc + 3]
-            local t = S[base + C[body + 1]]
-            t[idx] = C[body + 17] == 1
-            -- The body is fused into this instruction: stay here so
-            -- the next dispatch performs the next iteration.
+            local bt = base + C[body + 1]
+            if bt ~= var and (bt < r or bt > r + 2) and
+               type(S[bt]) == "table" then
+                trace[1] = body
+                local val = C[body + 17] == 1
+                local j = idx
+                local last = idx - step
+                if step > 0 then
+                    while j <= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        S[bt][j] = val
+                        last = j
+                        j = j + step
+                    end
+                else
+                    while j >= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        S[bt][j] = val
+                        last = j
+                        j = j + step
+                    end
+                end
+                S[r] = last
+                pc = pc + 4
+            else
+                S[r] = idx
+                S[var] = idx
+                local t = S[bt]
+                t[idx] = C[body + 17] == 1
+            end
         else
             pc = pc + 4
         end
@@ -8262,7 +8486,9 @@ local function custom_loadstring(source, env, opts)
                     if valid_mv and bt >= 1 and bt + 16 <= n and not dead[bt] then
                         local bop = co[bt]
                         local fused, nxt
-                        if bop == FOP.ASSIGN_RR and co[bt + 4] == 13 then
+                        if bop == FOP.ASSIGN_MOD_ADD_MUL_RK and bt + 32 == pc then
+                            fused, nxt = FOP.FORLOOP_MOD_ADD_MUL_RK, bt + 32
+                        elseif bop == FOP.ASSIGN_RR and co[bt + 4] == 13 then
                             fused, nxt = FOP.FORLOOP_ADD_RR, bt + 16
                         elseif bop == FOP.ASSIGN_CELL and co[bt + 4] == 13 then
                             fused, nxt = FOP.FORLOOP_ADD_CELL, bt + 16

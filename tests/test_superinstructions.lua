@@ -28,6 +28,7 @@ return function(t)
             return seen
         end
         local checks = {
+            { 109, "FORLOOP_MOD_ADD_MUL_RK", "local s=0 for i=1,3 do s=(s+i*3)%1000003 end return s" },
             { 110, "FORLOOP_MOV", "local t={} for i=1,3 do t[i]=i+1 end return t" },
             { 112, "FORLOOP_ADD_RR", "local s=0 for i=1,3 do s=s+i end return s" },
             { 115, "FORLOOP_SETINDEX_RR", "local t={} for i=1,3 do t[i]=i end return t" },
@@ -1706,4 +1707,51 @@ local ok = pcall(function()
 end)
 return tostring(a), tostring(ok), table.concat(log, ",")
 ]])
+
+    -- Whole-loop fast paths preserve numeric-for semantics.
+    t:expect1("local s=0 for i=1,10 do s=s+i end return s", 55)
+    t:expect1("local s=0 for i=10,1,-1 do s=s+i end return s", 55)
+    t:expect1("local s=0 for i=1,10,2 do s=s+i end return s", 25)
+    t:expect1("local s=0.5 for i=1.5,3,0.5 do s=s+i end return s", 9.5)
+    t:expect1("local t={} for i=1,5 do t[i]=i end return t[1]+t[5]", 6)
+    t:expect1("local t={} for i=1,5 do t[i]=i end local s=0 for i=1,5 do s=s+t[i] end return s", 15)
+    t:expect1("local t={} for i=2,5 do t[i]=true end return (t[2] and 1 or 0)+(t[5] and 1 or 0)", 2)
+    t:expect1("local s=0 for i=1,10 do s=(s+i*3)%1000003 end return s", 165)
+    t:expect1("local s=0 for i=1,10 do s=s+i; if i==3 then break end end return s", 6)
+    t:expect1("local fs={} local s=0 for i=1,3 do s=s+i; fs[i]=function() return i end end return s+fs[1]()+fs[3]()", 10)
+
+    -- The fast path must still run __index/__newindex once per iteration.
+    t:compare([[
+local log = {}
+local t = setmetatable({}, {
+    __index = function(_, k) log[#log + 1] = k; return k end,
+})
+local s = 0
+for i = 1, 3 do s = s + t[i] end
+return s, #log, table.concat(log, ",")
+]])
+    t:compare([[
+local log = {}
+local t = setmetatable({}, {
+    __newindex = function(_, k) log[#log + 1] = k end,
+})
+for i = 1, 3 do t[i] = i end
+return #log, table.concat(log, ",")
+]])
+    t:compare([[
+local log = {}
+local t = setmetatable({}, {
+    __newindex = function(_, k) log[#log + 1] = k end,
+})
+for i = 2, 4 do t[i] = true end
+return #log, table.concat(log, ",")
+]])
+
+    -- The instruction budget still aborts a whole-loop fast path.
+    do
+        local f = assert(t.custom(
+            "local s=0 for i=1,1000000 do s=s+i end return s",
+            t.env, { maxInstructions = 1000 }))
+        t:check(not pcall(f), "maxInstructions must abort a whole-loop fast path")
+    end
 end

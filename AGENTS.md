@@ -70,7 +70,7 @@ The test harness may use `loadstring`/`load`, `os.clock`, `print`, and `dofile`.
 | Section | What |
 |---|---|
 | header, prelude | Header comment, host bindings, pools, limits |
-| opcode table | `FOP` (183 fused opcodes in slots 52-247) |
+| opcode table | `FOP` (184 fused opcodes in slots 52-247) |
 | compare helpers | Ordering/equality helpers |
 | errors | Sandbox messages, tracebacks, error formatting |
 | calls | Protected calls, closure creation, env helpers |
@@ -95,9 +95,9 @@ LuaJIT is the runtime target; the PUC 5.1 and 5.4 runs are the semantic referenc
 
 Expected baseline:
 
-- LuaJIT: 18,932 checks, 0 failed.
+- LuaJIT: 18,947 checks, 0 failed.
 - PUC 5.1: not re-run on this host; with 5.1 semantics the count is expected to match LuaJIT. Record the measured number when a `lua5.1` binary is available.
-- Lua 5.4: 18,908 checks, 0 failed.
+- Lua 5.4: 18,923 checks, 0 failed.
 
 Benchmark suites and reports are local-only; see `tools/README.md` for what is
 tracked and what is not.
@@ -119,7 +119,7 @@ source
 Important details:
 
 - Instructions are stored as four numbers: `{OPCODE, A, B, C}`.
-- Normal opcodes are 1-51; fused opcodes are 52-247. **183 slots are defined**; 109 and 120-131 are unused, and 95-108 reuse retired slots.
+- Normal opcodes are 1-51; fused opcodes are 52-247. **184 slots are defined**; 120-131 are unused, and 95-109 reuse retired slots.
 - Fused instructions skip dead slots; the program counter can advance by 8, 12, 16, 20, 24, 32, 36, 40, 48, 52, 56, 60, 72, 96, 144, or 288 numbers.
 - The dispatch loop is a generated balanced range tree over the opcode number (leaves of at most five exact tests), not a linear `if/elseif` chain.
 - The optimizer does not shift code. It overwrites the first slot and marks the rest dead.
