@@ -61,6 +61,7 @@ The test harness may use `loadstring`/`load`, `os.clock`, `print`, and `dofile`.
 | `README.md` | User docs |
 | `TECHNICAL.md` | Short implementation guide |
 | `REGISTER_CODEGEN.md` | Design note for the planned register-based emitter |
+| `HYBRID.md` | Hybrid tier design: baseline, superblocks, function templates, coverage gate |
 | `CREDITS.md` | Authorship claims and project provenance (not technical guidance) |
 | `LICENSE` | MIT |
 
