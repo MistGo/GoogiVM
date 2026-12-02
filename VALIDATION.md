@@ -1,5 +1,10 @@
 # GoogiVM validation report
 
+> **Historical snapshot.** The counts and timings below were measured when this
+> report was written and are not re-generated automatically. The current suite
+> is 18,932 checks on LuaJIT and 18,908 on Lua 5.4 (2026-12-02). Use
+> `tools/ab_bench.lua` for current performance comparisons.
+
 Two independent stages: the official PUC-Rio Lua 5.1 test suite (correctness)
 and a performance pipeline (compile/load, execution, memory, MIPS).
 
@@ -77,8 +82,9 @@ for i = 1, 3 do t[i] = i * 10 end
 local g = function() return t end   -- captures t, turning it into a cell
 ```
 
-The regular regression suite is green: **18,818 checks on LuaJIT, 18,794 on
-Lua 5.4**, and the same 18,818 on PUC Lua 5.1.
+At the time of this report the regular regression suite was green:
+**18,818 checks on LuaJIT, 18,794 on Lua 5.4** (historical counts), and the
+same 18,818 on PUC Lua 5.1. The current counts are in the banner above.
 
 ### GC/weak-table issue in detail
 

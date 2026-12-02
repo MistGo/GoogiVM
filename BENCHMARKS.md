@@ -3,6 +3,10 @@
 Generated 2026-11-30 20:59. Times in milliseconds (lower is better); the parenthesised value is the
 ratio to the native host on the same row. Raw data: `benchmarks/unified/results/*.csv`.
 
+> **Snapshot, not a current baseline.** Results are host- and build-dependent.
+> For a change under review, use `tools/ab_bench.lua` against a saved local
+> baseline instead of comparing to this file.
+
 ## Native vs GoogiVM vs FiOne (LuaJIT 2.1)
 
 | Workload | Category | Native on | GoogiVM on | FiOne on | Native off | GoogiVM off | FiOne off |

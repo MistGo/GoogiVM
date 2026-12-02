@@ -7,7 +7,10 @@
 -- tree towards what real code spends time on (profile-guided, but the hot
 -- opcodes are universal: getlocal, getupval, add, cmp, call, mov, forloop).
 --
--- Weights are relative counts; only the ratios matter.
+-- Weights are relative counts; only the ratios matter. Counts vary by a few
+-- units between runs (the sample script's search is time-bounded), so the
+-- committed table is the profile the dispatch tree was built from; regenerate
+-- it only when the tree should be rebuilt for a new profile.
 local function bundle_path()
     return assert(io.open("custom_loadstring_full.lua", "rb"),
         "run this from the repository root")

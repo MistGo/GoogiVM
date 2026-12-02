@@ -234,4 +234,42 @@ local function a(...)
 end
 return a(1, 2, 3)
 ]], P(3, 1, 2, 3))
+
+    -- Regression: a call to an upvalue native function that returns several
+    -- values (the generic-for iterator triple) must not be fused into a
+    -- one-result call. The fused CALL_U_RR1 path used to drop the extra
+    -- results, leaving `for ... in pairs(t)` with a nil iterator.
+    t:expect1([[
+local pairs = pairs
+local t = { a = 1, b = 2, c = 3 }
+local n = 0
+for k, v in pairs(t) do n = n + v end
+return n
+]], 6)
+
+    -- The same shape through pcall: `local ok, tbl = pcall(f)` followed by a
+    -- generic for over the table.
+    t:expect1([[
+local function get() return { { v = 1 }, { v = 2 }, { v = 3 } } end
+local ok, tbl = pcall(get)
+local n = 0
+for _, item in pairs(tbl) do n = n + item.v end
+return n
+]], 6)
+
+    -- The noFuse diagnostic switch must preserve results (the peephole only
+    -- changes instruction selection, never semantics).
+    do
+        local custom = dofile("custom_loadstring_full.lua")
+        local src = [[
+local pairs = pairs
+local t = { a = 1, b = 2 }
+local n = 0
+for k, v in pairs(t) do n = n + v end
+return n
+]]
+        local fused = assert(custom(src, { pairs = pairs }, { sourceName = "fused" }))
+        local raw = assert(custom(src, { pairs = pairs }, { sourceName = "raw", noFuse = true }))
+        t:check(fused() == raw(), "noFuse must not change results")
+    end
 end

@@ -56,9 +56,9 @@ luajit benchmarks/ingame/bench50.lua [fione_path] [luac_dir] [work_dir]
 ```
 
 This compiles the same 50 programs natively (LuaJIT), with GoogiVM, and with
-FiOne (when `fione_path` / `luac_dir` are given) and writes its own report. It
-is not the in-game comparison: the in-game tables above use the actual
-ScrapComputers/SComputers VMs.
+FiOne (when `fione_path` / `luac_dir` are given) and writes its own report to
+`benchmarks/ingame/results/` (gitignored). It is not the in-game comparison:
+the in-game tables above use the actual ScrapComputers/SComputers VMs.
 
 ## In-game 50-case run (ScrapComputers guest script)
 

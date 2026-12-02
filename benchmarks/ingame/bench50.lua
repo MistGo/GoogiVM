@@ -21,8 +21,8 @@
   Outputs
   -------
   `work_dir` (default `bench50-work`, created if missing) receives the
-  intermediate `.lua`/`.luac` pairs. The three result files are written to the
-  current directory:
+  intermediate `.lua`/`.luac` pairs. The three result files are written to
+  `benchmarks/ingame/results/` (created if missing):
 
       BENCHMARK_50.md        report with medians, ratios and aggregates
       BENCHMARK_50.csv       per-case medians / best / reps
@@ -98,6 +98,13 @@ if IS_WINDOWS then
     os.execute('if not exist "' .. WORK_DIR .. '" mkdir "' .. WORK_DIR .. '" >nul 2>nul')
 else
     os.execute('mkdir -p "' .. WORK_DIR .. '"')
+end
+
+local OUT_DIR = "benchmarks/ingame/results"
+if IS_WINDOWS then
+    os.execute('if not exist "' .. OUT_DIR .. '" mkdir "' .. OUT_DIR .. '" >nul 2>nul')
+else
+    os.execute('mkdir -p "' .. OUT_DIR .. '"')
 end
 
 local cases = {
@@ -351,7 +358,7 @@ md[#md + 1] = "- All engines received the same source and the same standard-libr
 md[#md + 1] = "- Timed region is execution only: FiOne bytecode loading and GoogiVM compilation are outside the timer."
 md[#md + 1] = "- 3 warm-up iterations, " .. SAMPLES ..
     " measured iterations; JIT traces are flushed before each engine/case measurement."
-md[#md + 1] = "- The table shows the median; `bench50.lua` also writes an untracked `BENCHMARK_50_raw.csv` with every individual sample."
+md[#md + 1] = "- The table shows the median; `bench50.lua` also writes an untracked `benchmarks/ingame/results/BENCHMARK_50_raw.csv` with every individual sample."
 md[#md + 1] = "- Native LuaJIT is a reference baseline, not a pure-Lua competitor."
 md[#md + 1] = ""
 md[#md + 1] = "## Results"
@@ -386,7 +393,7 @@ md[#md + 1] = "- FiOne is a Lua 5.1 bytecode interpreter; it needs an external L
 md[#md + 1] = "- LuaJIT native uses `loadstring` and JIT; it is not a pure-Lua competitor."
 md[#md + 1] = "- Single machine, one process, JIT traces flushed per engine/case; results are indicative, not statistically rigorous."
 
-write_file("BENCHMARK_50.md", table.concat(md, "\n") .. "\n")
+write_file(OUT_DIR .. "/BENCHMARK_50.md", table.concat(md, "\n") .. "\n")
 
 local csv = { "case,ours_median,ours_best,fiOne_median,fiOne_best,native_median,native_best,reps,result" }
 for _, r in ipairs(rows) do
@@ -396,7 +403,7 @@ for _, r in ipairs(rows) do
             r.reps, (r.result:gsub(",", ";")))
     end
 end
-write_file("BENCHMARK_50.csv", table.concat(csv, "\n") .. "\n")
+write_file(OUT_DIR .. "/BENCHMARK_50.csv", table.concat(csv, "\n") .. "\n")
 
 local raw = { "case,engine,sample,seconds" }
 for _, r in ipairs(rows) do
@@ -408,8 +415,8 @@ for _, r in ipairs(rows) do
         end
     end
 end
-write_file("BENCHMARK_50_raw.csv", table.concat(raw, "\n") .. "\n")
+write_file(OUT_DIR .. "/BENCHMARK_50_raw.csv", table.concat(raw, "\n") .. "\n")
 
 print(string.format(
-    "wrote BENCHMARK_50.md, BENCHMARK_50.csv, BENCHMARK_50_raw.csv; failures=%d geomean=%.2fx",
-    failed, geomean))
+    "wrote %s/BENCHMARK_50.{md,csv,_raw.csv}; failures=%d geomean=%.2fx",
+    OUT_DIR, failed, geomean))

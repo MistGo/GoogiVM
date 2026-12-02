@@ -3574,7 +3574,8 @@ run_closure = function(fn, trace, ...)
             va = nil
             pc = cp.entry or 1
             top = fpos + cmax - 1
-        elseif not fci and not special_native[f] and type(f) == "function" then
+        elseif not fci and not special_native[f] and type(f) == "function" and
+               (nres == 0 or nres == 1) then
             last_native_fn = f
             local r = f(a)
             if nres == 1 then top = top + 1; S[top] = r end
@@ -3643,7 +3644,8 @@ run_closure = function(fn, trace, ...)
             va = nil
             pc = cp.entry or 1
             top = fpos + cmax - 1
-        elseif not fci and not special_native[f] and type(f) == "function" then
+        elseif not fci and not special_native[f] and type(f) == "function" and
+               (nres == 0 or nres == 1) then
             last_native_fn = f
             local r = f(a, b)
             if nres == 1 then top = top + 1; S[top] = r end
@@ -3728,7 +3730,8 @@ run_closure = function(fn, trace, ...)
             va = nil
             pc = cp.entry or 1
             top = fpos + cmax - 1
-        elseif not fci and not special_native[f] and type(f) == "function" then
+        elseif not fci and not special_native[f] and type(f) == "function" and
+               (nres == 0 or nres == 1) then
             last_native_fn = f
             local r = f(a, b)
             if nres == 1 then top = top + 1; S[top] = r end
@@ -3796,7 +3799,8 @@ run_closure = function(fn, trace, ...)
             va = nil
             pc = cp.entry or 1
             top = fpos + cmax - 1
-        elseif not fci and not special_native[f] and type(f) == "function" then
+        elseif not fci and not special_native[f] and type(f) == "function" and
+               (nres == 0 or nres == 1) then
             last_native_fn = f
             local r = f(a)
             if nres == 1 then top = top + 1; S[top] = r end
@@ -4568,7 +4572,8 @@ run_closure = function(fn, trace, ...)
             va = nil
             pc = cp.entry or 1
             top = fpos + cmax - 1
-        elseif not fci and not special_native[f] and type(f) == "function" then
+        elseif not fci and not special_native[f] and type(f) == "function" and
+               (nres == 0 or nres == 1) then
             last_native_fn = f
             local r = f(a)
             if nres == 1 then top = top + 1; S[top] = r end
@@ -4636,7 +4641,8 @@ run_closure = function(fn, trace, ...)
             va = nil
             pc = cp.entry or 1
             top = fpos + cmax - 1
-        elseif not fci and not special_native[f] and type(f) == "function" then
+        elseif not fci and not special_native[f] and type(f) == "function" and
+               (nres == 0 or nres == 1) then
             last_native_fn = f
             local r = f(a, b)
             if nres == 1 then top = top + 1; S[top] = r end
@@ -4715,7 +4721,8 @@ run_closure = function(fn, trace, ...)
             va = nil
             pc = cp.entry or 1
             top = fpos + cmax - 1
-        elseif not fci and not special_native[f] and type(f) == "function" then
+        elseif not fci and not special_native[f] and type(f) == "function" and
+               (nres == 0 or nres == 1) then
             last_native_fn = f
             local r = f(arg)
             if nres == 1 then top = top + 1; S[top] = r end
@@ -5158,6 +5165,13 @@ local function custom_loadstring(source, env, opts)
         end
         sourceName = opts.sourceName
     end
+
+    -- Diagnostic/measurement switch: skip the peephole optimizer entirely.
+    -- The compacted pre-optimization stream is still valid bytecode (NOPs are
+    -- real instructions), so semantics are unchanged; only speed and the
+    -- instruction count differ. Used to bisect optimizer bugs and to measure
+    -- how much of the benchmark win comes from fusions.
+    local no_fuse = (opts and opts.noFuse == true)
 
     local original_source = source
     -- Runtime locations keep the caller's sourceName verbatim (the documented
@@ -7070,6 +7084,7 @@ local function custom_loadstring(source, env, opts)
                    co[pos + 12] == GETLOCAL and
                    co[pos + 16] == CALLD and
                    co[pos + 17] == co[pos + 5] and
+                   (co[pos + 18] == 0 or co[pos + 18] == 1) and
                    co[pos + 19] == 0 and
                    (pos + 20 > n or co[pos + 20] ~= PEEK) and
                    can(pos, 5) then
@@ -7088,6 +7103,7 @@ local function custom_loadstring(source, env, opts)
                    co[pos + 8] == GETLOCAL and
                    co[pos + 12] == CALLD and
                    co[pos + 13] == co[pos + 5] and
+                   (co[pos + 14] == 0 or co[pos + 14] == 1) and
                    co[pos + 15] == 0 and
                    (pos + 16 > n or co[pos + 16] ~= PEEK) and
                    can(pos, 4) then
@@ -9380,7 +9396,9 @@ local function custom_loadstring(source, env, opts)
             for i = 1, rawncode do
                 rawcode[i] = child.code[i]
             end
-            optimize_code(child.code, child.ncode, child)
+            if not no_fuse then
+                optimize_code(child.code, child.ncode, child)
+            end
             if child.ncode > limits.maxCodeSlots then
                 error("code exceeds maxCodeSlots", 0)
             end
@@ -10275,7 +10293,9 @@ local function custom_loadstring(source, env, opts)
         if not fc.has_tfor then
             compact_nops(fc)
         end
-        optimize_code(fc.code, fc.ncode, fc)
+        if not no_fuse then
+            optimize_code(fc.code, fc.ncode, fc)
+        end
         if fc.ncode > limits.maxCodeSlots then
             error("code exceeds maxCodeSlots", 0)
         end

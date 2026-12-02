@@ -9,7 +9,7 @@ without a cliff-edge rewrite.
 Expressions are compiled for a stack machine. Every operand is pushed with
 `GETLOCAL`/`LOADK`/`GETUPVAL` and popped by the consumer, and the peephole
 optimizer then tries to recover register form by fusing the sequences it
-recognises (187 fused opcodes today).
+recognises (183 fused opcodes today).
 
 Measured on the corpus suite (`benchmarks/corpus`) and the compiler's own
 source:

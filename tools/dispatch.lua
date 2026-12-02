@@ -1,6 +1,6 @@
 -- Regenerate the VM dispatch tree from the tree that is already in the file.
 --
---   luajit tools/dispatch.lua           # rewrite src/60_vm.lua
+--   luajit tools/dispatch.lua           # rewrite the tree in place
 --   luajit tools/dispatch.lua --dry-run # print statistics only
 --
 -- Why: the dispatch tree is a binary search over opcode numbers, so its depth
@@ -14,7 +14,7 @@
 -- The handler bodies are extracted structurally, not by hand: the tool parses
 -- the if/else block structure of the existing tree, so a handler is never
 -- retyped. If the parse does not line up exactly, it refuses to write.
-local SRC = os.getenv("DISPATCH_SRC") or "src/60_vm.lua"
+local SRC = os.getenv("DISPATCH_SRC") or "custom_loadstring_full.lua"
 local WEIGHTS = "tools/dispatch_weights.lua"
 local LEAF = tonumber(os.getenv("DISPATCH_LEAF")) or 4
 -- Opcodes per equality chain. Four is the measured optimum, not a guess: with
@@ -257,8 +257,20 @@ local bodies = {}
 -- of `elseif op == N then <body>` when the leaf's range guarantees N; that is
 -- how shared handlers (e.g. 226/227/228/229) are written. Those opcodes are
 -- recovered from the range, not guessed.
-local op_src = read_all("src/20_opcodes.lua")
-local FOP = assert(loadstring(op_src .. "\nreturn FOP"))()
+local function load_fop(text)
+    local lines = {}
+    local started = false
+    for line in text:gmatch("[^\r\n]+") do
+        if not started and line:match("^local FOP = {") then started = true end
+        if started then
+            lines[#lines + 1] = line
+            if line:match("^}%s*$") then break end
+        end
+    end
+    assert(#lines > 0, "FOP table not found in the bundle")
+    return assert(loadstring(table.concat(lines, "\n") .. "\nreturn FOP"))()
+end
+local FOP = load_fop(src)
 local valid_ops = {}
 local valid_list = {}
 for _, v in pairs(FOP) do
