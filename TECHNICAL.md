@@ -52,7 +52,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 
 ---
 
-## 4. Bytecode & Superinstructions (Opcodes 1-247, 183 fused slots defined)
+## 4. Bytecode & Superinstructions (Opcodes 1-247, 184 fused slots defined)
 
 ### Base Opcodes (`1–51`)
 
@@ -68,7 +68,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 | `36–43` | `NEWTABLE`, `FIELD`, `INDEX`, `SETFIELD`, `SETINDEX`, `SELF`, `SETLIST`, `SETLISTMULTI` | Table creation, reads, writes, methods, and array initializers |
 | `44–50` | `MARK`, `POP`, `FORPREP`, `FORLOOP`, `CLOSURE`, `PEEK`, `NOP` | Multi-return markers, numeric `for`, closures, and stack helpers |
 
-### Fused Superinstructions (`52-247`, 183 defined)
+### Fused Superinstructions (`52-247`, 184 defined)
 
 `optimize_code(co, n)` runs after a function is compiled. **It never shifts instruction addresses:** it overwrites the first instruction of a matched pattern and marks the remaining `len - 1` instruction slots in `dead[]`. The VM advances `pc` by `4 * len` (e.g., `+8`, `+12`, `+16`, `+20`, `+24`, `+32`, `+36`, `+40`, `+48`, `+52`, `+56`, `+60`, `+72`, `+96`, `+144`, or `+288`).
 
@@ -87,8 +87,9 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `106` | `FIELD_ASSIGN_SELF` | `self.f = self.f <op> x`: the staging copy, the field read, the operator and the field write in one dispatch; the operand may be a register or a constant |
 | `107` | `ASSIGN_UV_K` | `u = u <op> k` for an upvalue (a closure counter or accumulator): `GETUPVAL` + `PUSH_OP_KS` + `SETUPVAL` in one dispatch |
 | `108` | `JMPF_CMP_FIELD_R` | `t[k] <cmp> r` as one branch (`if self.balance >= x then`); the operand is a register or a constant |
+| `109` | `FORLOOP_MOD_ADD_MUL_RK` | Whole-loop fast path for `for i = ... do acc = (acc + i * k) % m end`: the body is one fused `ASSIGN_MOD_ADD_MUL_RK` immediately before the back-edge, so the remaining iterations run in one host loop. Non-numeric or aliased control registers fall back to one iteration |
 | `102–103` | `JMPF_LOCAL`, `JMPNIL_LOCAL` | Zero-stack local tests |
-| `110–119`, `142`, `145–146` | `FORLOOP_MOV`, `FORLOOP_CELL`, `FORLOOP_ADD_RR`/`RK`/`INDEX`, `FORLOOP_SETINDEX_RR`/`RK`, `FORLOOP_SUB_RR`/`RK`, `JMPF_MOD_EQ_K`, `JMPF_MOD_RR_EQ_K`, `FORLOOP_MOD_RR_EQ_K`, `FORLOOP_NEWTABLE_SETINDEX_R` | Numeric `for` step fused with loop-variable copy and the first loop-body statement/branch, plus `x % d == k` branches. The body advance lives in the body's dead slot, so `t[i] = { field = v }` can carry the trailing `CLEARREG` (44 numbers) or not (40) |
+| `110–119`, `142`, `145–146` | `FORLOOP_MOV`, `FORLOOP_CELL`, `FORLOOP_ADD_RR`/`RK`/`INDEX`, `FORLOOP_SETINDEX_RR`/`RK`, `FORLOOP_SUB_RR`/`RK`, `JMPF_MOD_EQ_K`, `JMPF_MOD_RR_EQ_K`, `FORLOOP_MOD_RR_EQ_K`, `FORLOOP_NEWTABLE_SETINDEX_R` | Numeric `for` step fused with loop-variable copy and the first loop-body statement/branch, plus `x % d == k` branches. The body advance lives in the body's dead slot, so `t[i] = { field = v }` can carry the trailing `CLEARREG` (44 numbers) or not (40). The `FORLOOP_ADD_*`, `FORLOOP_SETINDEX_*` and `FORLOOP_SETTRUE` handlers also run the remaining iterations in one host loop when the fused body is the whole loop body |
 | `132–133` | `TFOR_2`, `TFOR_1` | Full generic `for` header fused into 1 dispatch; runs `ipairs` and `pairs`/`next` directly in-VM without per-iteration function call overhead |
 | `134–141` | `NEWTABLE_LOCAL`, `SETLIST_R`, `SETLIST_K`, `SETLIST_ADD_RK`, `NEWTABLE_FIELD_R`/`K`, `NEWTABLE_SETINDEX_R`, `NEWTABLE_LIST3_ADD_RK` | Fast table allocation and inline array/hash constructor population. `NEWTABLE_SETINDEX_R` also covers `t[k] = { field = local }`; the constructor may be followed by a `CLEARREG` for its temporary, which the fused op performs itself (body advance 44 instead of 40) |
 | `143–144` | `ADD_ASSIGN_BINOP_RR`, `SETLOCAL_BOOL` | In-place update with an in-VM `__add` frame push; `dest = true/false` |
@@ -157,7 +158,7 @@ registers once at the loop exit rather than once per iteration.
 
 ### Leaf-Function Inlining
 
-`compile_funcbody` keeps an unoptimized `rawcode` copy and marks a prototype `simple` when it has no branches, calls, cells or locals, its body is a straight-line arithmetic `return`, and its upvalues — if any — each capture a local of the *enclosing* function. At a call site whose target is a known local function (`func_idx`), the compiler expands the raw instructions directly into the caller: parameter reads are remapped to the caller's argument registers (or constants), `GETUPVAL`/`SETUPVAL` become `GETCELL`/`SETCELL` on the captured local (the same cell every other closure sees), `LOADK` indices are merged into the caller's constant table, and the final `RET 1` is simply omitted so the value stays on the caller stack. Inlining an upvalue-bearing closure is only attempted when the callee is a local of the calling function, never when it arrives as an upvalue, because the captured local would belong to a different frame. If the first constant survives to a final `DIV` as the numerator, it is folded into `DIV_K` instead of being pushed. Inlined instructions keep the callee's line numbers for tracebacks. A caller that contains inlined code is marked `has_inline`; calls to it are compiled with `CALLD` C = 2 instead of the tail-call marker 1, so the frame is retained and an inlined error still produces an `at file:line` frame. Ranges `95–101`, `104–109` and `120–131` are retired: they were folded into `ASSIGN_*` (154–156) and `JMPF_CMP_*` (151–153).
+`compile_funcbody` keeps an unoptimized `rawcode` copy and marks a prototype `simple` when it has no branches, calls, cells or locals, its body is a straight-line arithmetic `return`, and its upvalues — if any — each capture a local of the *enclosing* function. At a call site whose target is a known local function (`func_idx`), the compiler expands the raw instructions directly into the caller: parameter reads are remapped to the caller's argument registers (or constants), `GETUPVAL`/`SETUPVAL` become `GETCELL`/`SETCELL` on the captured local (the same cell every other closure sees), `LOADK` indices are merged into the caller's constant table, and the final `RET 1` is simply omitted so the value stays on the caller stack. Inlining an upvalue-bearing closure is only attempted when the callee is a local of the calling function, never when it arrives as an upvalue, because the captured local would belong to a different frame. If the first constant survives to a final `DIV` as the numerator, it is folded into `DIV_K` instead of being pushed. Inlined instructions keep the callee's line numbers for tracebacks. A caller that contains inlined code is marked `has_inline`; calls to it are compiled with `CALLD` C = 2 instead of the tail-call marker 1, so the frame is retained and an inlined error still produces an `at file:line` frame. Ranges `95-101`, `104-108` and `120-131` are retired: they were folded into `ASSIGN_*` (154-156) and `JMPF_CMP_*` (151-153). Slot `109` is now the loop-wide `FORLOOP_MOD_ADD_MUL_RK`.
 
 ---
 
