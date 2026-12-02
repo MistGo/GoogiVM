@@ -118,6 +118,24 @@ held-out coverage and Pareto improvement in both `-joff` and `-jon`.
 
 ## Prototype status
 
+### Tier 1
+
+Generic numeric-`for` superblocks are now default-on (commit `fca6bd0`): simple
+loop bodies such as `s=s+i`, `t[i]=i`, `s=s+t[i]`, `t[i]=true` and
+`s=(s+i*k)%m` execute the remaining iterations inside one dispatch. These are
+shape-based, not workload templates.
+
+| Suite | `-joff` native ratio | `-jon` native ratio |
+|---|---:|---:|
+| baseline | 13.402x | 16.507x |
+| Tier 1 | **10.053x** | **12.415x** |
+| improvement | ~1.33x | ~1.33x |
+
+Held-out real libraries are neutral on their own (1.003x): they are parser /
+serializer code, not numeric loops. Tier 1 does not replace Tier 2.
+
+### Tier 2
+
 An experimental `options.tier2` path is present on this branch. It uses a
 signature registry and runs guarded host templates; a miss falls back to the
 baseline VM with no partial assumptions.
@@ -138,13 +156,15 @@ Measured on held-out, `tier2=true`:
 
 | Workload | `-joff` | `-jon` |
 |---|---:|---:|
-| `rxi_json` | 1.632x | 1.864x |
-| `dkjson` | 1.198x | 1.181x |
-| `md5` | 0.993x | 1.005x |
-| `inspect` | 0.975x | 0.905x |
-| fast-lib geomean | **1.269x** | **1.275x** |
+| `rxi_json` | 1.640x | 1.780x |
+| `dkjson` | 1.229x | 1.225x |
+| `md5` | 0.971x | 0.949x |
+| `inspect` | 0.972x | 1.063x |
+| `sunfish` | 1.720x | 1.821x |
+| fast-lib geomean | **1.268x** | **~1.29x** |
 
-`md5` is neutral (no template). `inspect` pays the uncovered-call check and
-small code-layout cost; it is the next target for reducing Tier 2 overhead on
+`md5` has no template and pays the uncovered-call / code-layout cost. `inspect`
+is close to neutral. The next overhead target is skipping Tier 2 checks for
 chunks with no matching prototypes. Default `tier2=false` leaves behavior and
-the test baseline unchanged.
+the test baseline unchanged; with Tier 1 plus the loop tests the baseline is
+now 18,947 checks on LuaJIT and 18,923 on Lua 5.4.
