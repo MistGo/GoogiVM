@@ -9652,16 +9652,26 @@ local function custom_loadstring(source, env, opts)
                     expect("]")
                     emit(SETLOCAL, keyreg, 0, 0)
                     expect("=")
-                    compile_expr()
-                    emit(SETINDEX, treg, keyreg, 0)
+                    if tk == "nil" then
+                        -- A nil value in a fresh table is indistinguishable
+                        -- from an absent field. The key expression still ran.
+                        advance()
+                    else
+                        compile_expr()
+                        emit(SETINDEX, treg, keyreg, 0)
+                    end
                     fc.nextreg = keyold
                     finish_separator()
                 elseif is_named_field() then
                     local key = addk(tv)
                     advance()
                     expect("=")
-                    compile_expr()
-                    emit(SETFIELD, treg, key, 0)
+                    if tk == "nil" then
+                        advance()
+                    else
+                        compile_expr()
+                        emit(SETFIELD, treg, key, 0)
+                    end
                     finish_separator()
                 else
                     emit(MARK, mreg, 0, 0)
