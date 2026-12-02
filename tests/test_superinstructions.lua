@@ -28,6 +28,9 @@ return function(t)
             return seen
         end
         local checks = {
+            { 109, "FORLOOP_MOD_ADD_MUL_RK", "local s=0 for i=1,3 do s=(s+i*3)%1000003 end return s" },
+            { 120, "FORLOOP_SELECT_ADD", "local function sum(...) local s=0 local n=select('#',...) for i=1,n do s=s+select(i,...) end return s end return sum(1,2,3)" },
+            { 121, "FORLOOP_FLOAT_STEP", "local function f(n) local sum=0.0 for i=1,n do local x=i/n local y=x*x+0.5 sum=sum+y/(1.0+x) end return sum end return f" },
             { 110, "FORLOOP_MOV", "local t={} for i=1,3 do t[i]=i+1 end return t" },
             { 112, "FORLOOP_ADD_RR", "local s=0 for i=1,3 do s=s+i end return s" },
             { 115, "FORLOOP_SETINDEX_RR", "local t={} for i=1,3 do t[i]=i end return t" },
@@ -1705,5 +1708,120 @@ local ok = pcall(function()
     return bad.n > 1
 end)
 return tostring(a), tostring(ok), table.concat(log, ",")
+]])
+
+    -- Whole-loop fast paths preserve numeric-for semantics.
+    t:expect1("local s=0 for i=1,10 do s=s+i end return s", 55)
+    t:expect1("local s=0 for i=10,1,-1 do s=s+i end return s", 55)
+    t:expect1("local s=0 for i=1,10,2 do s=s+i end return s", 25)
+    t:expect1("local s=0.5 for i=1.5,3,0.5 do s=s+i end return s", 9.5)
+    t:expect1("local t={} for i=1,5 do t[i]=i end return t[1]+t[5]", 6)
+    t:expect1("local t={} for i=1,5 do t[i]=i end local s=0 for i=1,5 do s=s+t[i] end return s", 15)
+    t:expect1("local t={} for i=2,5 do t[i]=true end return (t[2] and 1 or 0)+(t[5] and 1 or 0)", 2)
+    t:expect1("local s=0 for i=1,10 do s=(s+i*3)%1000003 end return s", 165)
+    t:expect1("local s=0 for i=1,10 do s=s+i; if i==3 then break end end return s", 6)
+    t:expect1("local fs={} local s=0 for i=1,3 do s=s+i; fs[i]=function() return i end end return s+fs[1]()+fs[3]()", 10)
+
+    -- The fast path must still run __index/__newindex once per iteration.
+    t:compare([[
+local log = {}
+local t = setmetatable({}, {
+    __index = function(_, k) log[#log + 1] = k; return k end,
+})
+local s = 0
+for i = 1, 3 do s = s + t[i] end
+return s, #log, table.concat(log, ",")
+]])
+    t:compare([[
+local log = {}
+local t = setmetatable({}, {
+    __newindex = function(_, k) log[#log + 1] = k end,
+})
+for i = 1, 3 do t[i] = i end
+return #log, table.concat(log, ",")
+]])
+    t:compare([[
+local log = {}
+local t = setmetatable({}, {
+    __newindex = function(_, k) log[#log + 1] = k end,
+})
+for i = 2, 4 do t[i] = true end
+return #log, table.concat(log, ",")
+]])
+
+    -- The instruction budget still aborts a whole-loop fast path.
+    do
+        local f = assert(t.custom(
+            "local s=0 for i=1,1000000 do s=s+i end return s",
+            t.env, { maxInstructions = 1000 }))
+        t:check(not pcall(f), "maxInstructions must abort a whole-loop fast path")
+    end
+
+    -- `s = s + select(i, ...)` whole-loop fast path.
+    t:expect1([[
+local function sum(...)
+    local s = 0
+    local n = select("#", ...)
+    for i = 1, n do s = s + select(i, ...) end
+    return s
+end
+return sum(1, 2, 3, 4, 5)
+]], 15)
+    -- Lua 5.4's native select rejects fractional indexes; the LuaJIT/Lua 5.1
+    -- reference accepts them, so keep these differential checks on that host.
+    if setfenv then
+        t:compare([[
+local s = 0
+for i = 1.5, 5, 0.5 do s = s + select(i, 1, 2, 3, 4, 5) end
+return s
+]])
+    end
+    t:compare([[
+local s = 0
+for i = 5, 1, -1 do s = s + select(i, 1, 2, 3, 4, 5) end
+return s
+]])
+    t:compare([[
+local s = 0
+for i = 1, 3 do s = s + select(i, 1) end
+return s
+]])
+    if setfenv then
+        t:compare([[
+local s = 0
+for i = 1, 3 do s = s + select(i, 1, 2, 3) end
+return s
+]], { select = function(k) return k * 10 end })
+    end
+
+    -- Float loop whole-body fast path, including the fallback when the
+    -- compiler cannot prove the three locals are distinct.
+    t:compare([[
+local sum = 0.0
+for i = 1, 100 do
+    local x = i / 100
+    local y = x * x + 0.5
+    sum = sum + y / (1.0 + x)
+end
+return sum
+]])
+    t:compare([[
+local sum = 0.0
+for i = 100, 1, -1 do
+    local x = i / 100
+    local y = x * x + 0.5
+    sum = sum + y / (1.0 + x)
+end
+return sum
+]])
+    t:compare([[
+local sum = 0.0
+for i = 1, 100 do
+    local x = i / 100
+    local y = x * x + 0.5
+    x = sum + y / (1.0 + x)
+    sum = x
+end
+return sum
 ]])
 end

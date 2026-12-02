@@ -6,6 +6,15 @@ return function(t)
     t:expect("local t = {a = 1, b = 2}; return t.a, t.b, t.c", P(1, 2, nil))
     t:expect("local t = {[1] = 'a', [true] = 't'}; return t[1], t[true]", P("a", "t"))
     t:expect("local t = {[false] = 'f'}; return t[false]", P("f"))
+    t:expect("local t = {a = nil}; return next(t) == nil", P(true))
+    t:expect("local t = {a = nil, b = 1}; local k, v = next(t); return t.a, t.b, k, v", P(nil, 1, "b", 1))
+    t:expect([[
+local n = 0
+local function f() n = n + 1; return 1 end
+local t = {[f()] = nil}
+return n, next(t) == nil
+]], P(1, true))
+    t:expect("local t = {[1] = nil, 2}; return t[1], #t", P(2, 1))
     t:expect("local t = {1; 2, a = 3, [4] = 5,}; return t[1], t[2], t.a, t[4]", P(1, 2, 3, 5))
     t:expect("local t = {[1] = 'a', [1] = 'b'}; return t[1]", P("b"))
     t:expect("local t = {a = 1, a = 2}; return t.a", P(2))
