@@ -145,6 +145,7 @@ local FOP = {
     FORLOOP_SETINDEX_RR = 115, FORLOOP_SETINDEX_RK = 116,
     FORLOOP_SUB_RR = 117, FORLOOP_SUB_RK = 118,
     JMPF_MOD_EQ_K = 119, FORLOOP_SELECT_ADD = 120,
+    FORLOOP_FLOAT_STEP = 121,
 
     TFOR_2 = 132,
     TFOR_1 = 133,
@@ -2617,7 +2618,7 @@ run_closure = function(fn, trace, ...)
                                 end
                             else
                                 if op < 133 then
-                                    if op < 118 then
+                                    if op < 119 then
                                         if op < 114 then
                                             if op == 113 then
         local r = base + C[pc + 1]
@@ -2882,6 +2883,24 @@ run_closure = function(fn, trace, ...)
         else
             pc = pc + 4
         end
+                                                elseif op == 118 then
+        local r = base + C[pc + 1]
+        local step = S[r + 2]
+        local limit = S[r + 1]
+        local idx = S[r] + step
+        if (step > 0 and idx <= limit) or
+           (step < 0 and idx >= limit) then
+            S[r] = idx
+            S[base + C[pc + 2]] = idx
+            local b = C[pc + 3]
+            trace[1] = b
+            local a = base + C[b + 1]
+            S[a] = S[a] - K[C[b + 2]]
+            local nxt = b + 16
+            if nxt ~= pc then pc = nxt end
+        else
+            pc = pc + 4
+        end
                                                 else
                                                     error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
                                                 end
@@ -2948,6 +2967,78 @@ run_closure = function(fn, trace, ...)
             pc = pc + 24
         else
             pc = C[pc + 14]
+        end
+                                        elseif op == 121 then
+        -- `for ... do local x = i/n; local y = x*x + k1;
+        --   acc = acc + y/(k2+x) end` in one host loop.
+        local r = base + C[pc + 1]
+        local step = S[r + 2]
+        local limit = S[r + 1]
+        local idx = S[r] + step
+        if (step > 0 and idx <= limit) or
+           (step < 0 and idx >= limit) then
+            local var = base + C[pc + 2]
+            local b = C[pc + 3]
+            local xr = base + C[b + 1]
+            local yr = base + C[b + 17]
+            local sr = base + C[b + 41]
+            local nr = base + C[b + 3]
+            local kadd = K[C[b + 19]]
+            local kden = K[C[b + 44]]
+            if C[b + 2] == C[pc + 2] and
+               C[b + 18] == C[b + 1] and
+               C[b + 42] == C[b + 17] and
+               C[b + 43] == C[b + 1] and
+               xr ~= yr and yr ~= sr and xr ~= sr and
+               xr ~= var and yr ~= var and sr ~= var and
+               (xr < r or xr > r + 2) and
+               (yr < r or yr > r + 2) and
+               (sr < r or sr > r + 2) and
+               (nr < r or nr > r + 2) and
+               type(kadd) == "number" and type(kden) == "number" then
+                trace[1] = b + 40
+                local j = idx
+                local last = idx - step
+                if step > 0 then
+                    while j <= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        local x = j / S[nr]
+                        local y = x * x + kadd
+                        S[sr] = S[sr] + y / (kden + x)
+                        last = j
+                        j = j + step
+                    end
+                else
+                    while j >= limit do
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                        S[var] = j
+                        local x = j / S[nr]
+                        local y = x * x + kadd
+                        S[sr] = S[sr] + y / (kden + x)
+                        last = j
+                        j = j + step
+                    end
+                end
+                S[r] = last
+                pc = pc + 4
+            else
+                S[r] = idx
+                S[var] = idx
+                pc = b
+            end
+        else
+            pc = pc + 4
         end
                                         elseif op == 120 then
         -- `for ... do acc = acc + select(i, ...) end`: the body is
@@ -3020,24 +3111,6 @@ run_closure = function(fn, trace, ...)
                 S[var] = idx
                 pc = b
             end
-        else
-            pc = pc + 4
-        end
-                                        elseif op == 118 then
-        local r = base + C[pc + 1]
-        local step = S[r + 2]
-        local limit = S[r + 1]
-        local idx = S[r] + step
-        if (step > 0 and idx <= limit) or
-           (step < 0 and idx >= limit) then
-            S[r] = idx
-            S[base + C[pc + 2]] = idx
-            local b = C[pc + 3]
-            trace[1] = b
-            local a = base + C[b + 1]
-            S[a] = S[a] - K[C[b + 2]]
-            local nxt = b + 16
-            if nxt ~= pc then pc = nxt end
         else
             pc = pc + 4
         end
@@ -8168,7 +8241,17 @@ local function custom_loadstring(source, env, opts)
                     if valid_mv and bt >= 1 and bt + 16 <= n and not dead[bt] then
                         local bop = co[bt]
                         local fused, nxt
-                        if bop == GETLOCAL and bt + 32 == pc and
+                        if bop == FOP.ASSIGN_TO_RR and co[bt + 4] == 16 and
+                           bt + 72 == pc and
+                           not dead[bt + 16] and not dead[bt + 40] and
+                           co[bt + 16] == FOP.SETLOCAL_MUL_ADD_K and
+                           co[bt + 40] == FOP.ASSIGN_ADD_DIV_KPLUS and
+                           co[bt + 2] == co[pc + 2] and
+                           co[bt + 18] == co[bt + 1] and
+                           co[bt + 42] == co[bt + 17] and
+                           co[bt + 43] == co[bt + 1] then
+                            fused, nxt = FOP.FORLOOP_FLOAT_STEP, bt + 72
+                        elseif bop == GETLOCAL and bt + 32 == pc and
                            co[bt + 4] == FOP.CALL_SELECT_V and
                            co[bt + 24] == ADD and co[bt + 28] == SETLOCAL and
                            co[bt + 29] == co[bt + 1] and

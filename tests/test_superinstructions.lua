@@ -30,6 +30,7 @@ return function(t)
         local checks = {
             { 109, "FORLOOP_MOD_ADD_MUL_RK", "local s=0 for i=1,3 do s=(s+i*3)%1000003 end return s" },
             { 120, "FORLOOP_SELECT_ADD", "local function sum(...) local s=0 local n=select('#',...) for i=1,n do s=s+select(i,...) end return s end return sum(1,2,3)" },
+            { 121, "FORLOOP_FLOAT_STEP", "local function f(n) local sum=0.0 for i=1,n do local x=i/n local y=x*x+0.5 sum=sum+y/(1.0+x) end return sum end return f" },
             { 110, "FORLOOP_MOV", "local t={} for i=1,3 do t[i]=i+1 end return t" },
             { 112, "FORLOOP_ADD_RR", "local s=0 for i=1,3 do s=s+i end return s" },
             { 115, "FORLOOP_SETINDEX_RR", "local t={} for i=1,3 do t[i]=i end return t" },
@@ -1792,4 +1793,35 @@ for i = 1, 3 do s = s + select(i, 1, 2, 3) end
 return s
 ]], { select = function(k) return k * 10 end })
     end
+
+    -- Float loop whole-body fast path, including the fallback when the
+    -- compiler cannot prove the three locals are distinct.
+    t:compare([[
+local sum = 0.0
+for i = 1, 100 do
+    local x = i / 100
+    local y = x * x + 0.5
+    sum = sum + y / (1.0 + x)
+end
+return sum
+]])
+    t:compare([[
+local sum = 0.0
+for i = 100, 1, -1 do
+    local x = i / 100
+    local y = x * x + 0.5
+    sum = sum + y / (1.0 + x)
+end
+return sum
+]])
+    t:compare([[
+local sum = 0.0
+for i = 1, 100 do
+    local x = i / 100
+    local y = x * x + 0.5
+    x = sum + y / (1.0 + x)
+    sum = x
+end
+return sum
+]])
 end
