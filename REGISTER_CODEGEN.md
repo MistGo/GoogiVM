@@ -11,8 +11,8 @@ Expressions are compiled for a stack machine. Every operand is pushed with
 optimizer then tries to recover register form by fusing the sequences it
 recognises (183 fused opcodes today).
 
-Measured on the corpus suite (`benchmarks/corpus`) and the compiler's own
-source:
+Measured on the development corpus suite (kept locally; the benchmark tree is
+not tracked) and the compiler's own source:
 
 | Measurement | Value |
 |---|---:|
@@ -156,14 +156,13 @@ Each phase is a separate branch, merged only if it clears the corpus gate
 
 ## 7. How success is measured
 
-The corpus suite is the gate (`benchmarks/corpus/runner.lua`), in both
-`-joff` and `-jon` modes, compared against the previous commit with the
-interleaved A/B method (single runs are noisy at ±2%).
+The development corpus suite (local-only) is the gate, in both `-joff` and
+`-jon` modes, compared against the previous commit with the interleaved A/B
+method (single runs are noisy at ±2%).
 
 * Keep a change only if it improves the corpus geomean by **≥2%** and does
   not regress any workload by more than 2%.
-* Numeric suites (`benchmarks/unified`, `benchmarks/pipeline`) are regression
-  checks, not targets.
+* Numeric suites (local-only) are regression checks, not targets.
 * Instruction count is reported as a ratio to `luac51 -l`; it should fall
   toward 1.0 as phases land.
 

@@ -43,7 +43,7 @@ Not adopted, because this LuaJIT rejects or does not implement them: `//`, bitwi
 
 ### Speed policy
 
-The goal is to close the gap to native LuaJIT, not to advertise it. Report measured ratios for every change (`benchmarks/corpus/runner.lua` plus the A/B harness), and never claim a win over native without a benchmark that shows it.
+The goal is to close the gap to native LuaJIT, not to advertise it. Benchmark suites and reports are local-only and are not tracked in this repository. For performance work, measure against a saved local baseline on the same host; never claim a win over native without a measurement that shows it.
 
 The test harness may use `loadstring`/`load`, `os.clock`, `print`, and `dofile`. That is test infrastructure, not the library.
 
@@ -53,21 +53,15 @@ The test harness may use `loadstring`/`load`, `os.clock`, `print`, and `dofile`.
 |---|---|
 | `custom_loadstring_full.lua` | **The product**: single-file compiler + VM. Edit this file; it ships and the tests load it |
 | `tools/dispatch.lua` | Regenerates the `run_closure` dispatch tree in place; `--check` verifies it is current |
-| `tools/profile_opcodes.lua` | Measures opcode execution counts and writes `tools/dispatch_weights.lua` |
 | `tools/dispatch_weights.lua` | Generated weight table (relative opcode frequencies) |
-| `tools/README.md` | Which tools are maintained, generated, or historical (`tools/experiments/`) |
-| `tools/ab_bench.lua`, `tools/bench_calls.lua`, `tools/sunfish_bench.lua` | A/B corpus and call-path measurement tools |
+| `tools/README.md` | Maintained dispatch tooling; benchmark/profiler tools are local-only |
 | `run_all_tests.lua` | Test runner |
 | `tests/helpers.lua` | Shared test harness |
 | `tests/test_*.lua` | Test modules; `test_limits.lua` covers budgets and native-fenv rejection |
-| `benchmarks/corpus/` | General-purpose workload suite (the primary optimisation target) |
-| `benchmarks/unified/` | Numeric breadth suite; `benchmarks/pipeline/` is the Benchmarks Game |
 | `README.md` | User docs |
 | `TECHNICAL.md` | Short implementation guide |
-| `BENCHMARKS.md`, `VALIDATION.md` | Dated historical snapshots; not current baselines |
 | `REGISTER_CODEGEN.md` | Design note for the planned register-based emitter |
 | `CREDITS.md` | Authorship claims and project provenance (not technical guidance) |
-| `opencode.example.json` | Portable local-agent/MCP config template; `opencode.json` is gitignored |
 | `LICENSE` | MIT |
 
 ### Layout inside the file
@@ -94,7 +88,6 @@ luajit run_all_tests.lua
 lua run_all_tests.lua
 luajit tools/dispatch.lua         # relayout the dispatch tree (after adding opcodes)
 luajit tools/dispatch.lua --check # verify the tree is the tool's output
-luajit -joff benchmarks/corpus/runner.lua luajit-jit-off
 ```
 
 LuaJIT is the runtime target; the PUC 5.1 and 5.4 runs are the semantic reference and are kept. Lua 5.4 is a compatibility smoke run; some `setfenv`/`getfenv`/`__len` checks are skipped.
@@ -105,7 +98,8 @@ Expected baseline:
 - PUC 5.1: not re-run on this host; with 5.1 semantics the count is expected to match LuaJIT. Record the measured number when a `lua5.1` binary is available.
 - Lua 5.4: 18,908 checks, 0 failed.
 
-Corpus benchmark baseline (LuaJIT 2.1, this host, 2026-12-02): 11.1–11.3x native with `-joff`, ~7.2x with `-jon` (geometric mean). Numbers move with the host and code version, so judge a change with `tools/ab_bench.lua` against a saved local baseline, not against a single historical run.
+Benchmark suites and reports are local-only; see `tools/README.md` for what is
+tracked and what is not.
 
 If `luajit` is unavailable in the environment, run the Lua suite and report that the primary host was not tested.
 

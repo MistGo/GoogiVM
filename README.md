@@ -14,7 +14,7 @@
 
 It is designed for game modding environments (such as **Scrap Mechanic / ScrapComputers**), embedded scripting engines, and restricted sandboxes that need to compile and run Lua 5.1 source strings safely and quickly.
 
-> **Single-file deployment:** Only `custom_loadstring_full.lua` is required at runtime. The `tests/` directory and benchmark files are for development only.
+> **Single-file deployment:** Only `custom_loadstring_full.lua` is required at runtime. The `tests/` directory is for development only.
 
 ---
 
@@ -157,53 +157,12 @@ library":
 If you need bit-identical behavior, run the same host version everywhere;
 GoogiVM does not ship a second standard library.
 
-## Performance benchmarks
+## Performance
 
-A dated snapshot of the comparison lives in [`BENCHMARKS.md`](BENCHMARKS.md): native LuaJIT
-(JIT on and off), GoogiVM and FiOne side by side, plus a Lua 5.4 portability
-table. It is produced by the breadth suite in
-[`benchmarks/unified/`](benchmarks/unified/README.md) (24 workloads covering
-arithmetic, memory, calls, closures, tables, strings, metatables, varargs,
-sorting and allocation) and the Benchmarks Game pipeline in
-[`benchmarks/pipeline/`](benchmarks/pipeline/README.md). Real in-game results
-(Scrap Mechanic: GoogiVM vs ScrapComputers VM vs SComputers VM, JIT on/off)
-and the 50-case suite are in [`benchmarks/ingame/`](benchmarks/ingame/README.md).
-
-A historical correctness report (the 16 language modules of the official Lua
-5.1 suite, all green on PUC 5.1) and the measured bottlenecks are in
-[`VALIDATION.md`](VALIDATION.md).
-
-### Corpus suite (general-purpose target)
-
-The numeric suites above reward tight loops. The **corpus suite** in
-[`benchmarks/corpus/`](benchmarks/corpus) is the target for general VM work:
-ten programs built from the parts of the language real code leans on — string
-scanning, metatable objects, closures and dispatch tables, iterators,
-protected calls, `table.sort`, allocation churn and sparse tables — with no
-numeric kernels. Every program is deterministic and its result is compared
-against the native host.
-
-On LuaJIT 2.1 (this host, 2026-12-02): geometric mean **11.1–11.3x** native
-with the JIT off and **~7.2x** with it on. Numbers move with the host; use
-`tools/ab_bench.lua` against a local baseline instead of treating one run as
-absolute. A change that only moves the numeric suites but not this one is
-treated as benchmark-specific.
-
-Reproduce:
-
-```bash
-luajit -jon  benchmarks/corpus/runner.lua luajit-jit-on
-luajit -joff benchmarks/corpus/runner.lua luajit-jit-off
-```
-
-Reproduce the numeric suites:
-
-```bash
-luajit -jon  benchmarks/unified/runner.lua luajit-jit-on
-luajit -joff benchmarks/unified/runner.lua luajit-jit-off
-lua          benchmarks/unified/runner.lua lua54
-luajit       benchmarks/unified/report.lua luajit-jit-on luajit-jit-off lua54
-```
+Benchmark suites, benchmark reports, and the opcode profiler are development
+artifacts and are intentionally not tracked in this repository. Performance is
+host- and build-dependent; when changing the VM, measure against a saved local
+baseline instead of treating a historical number as absolute.
 
 ## Architecture Overview
 
@@ -244,15 +203,9 @@ Expected output:
 
 See [`tests/README.md`](tests/README.md) for a description of all 17 test modules.
 
-The official Lua 5.1 suite is run separately on PUC Lua 5.1:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File benchmarks/official/run_all.ps1 `
-    -Suite <lua5.1-tests> -Lua <lua51.exe>
-```
-
-All 16 language modules pass. Host-only modules (`main`, `db`, `attrib`, `api`,
-`files`) are excluded; see [`VALIDATION.md`](VALIDATION.md).
+The official PUC-Rio Lua 5.1 suite is run from a separate local checkout; its
+harness is not tracked here. The in-repo suite above is the required gate for
+every change.
 
 ---
 
@@ -261,17 +214,10 @@ All 16 language modules pass. Host-only modules (`main`, `db`, `attrib`, `api`,
 ```text
 custom_loadstring_full.lua   # GoogiVM (compiler, optimizer, and VM in one file)
 README.md                    # Project overview and API
-BENCHMARKS.md                # Dated native-vs-GoogiVM-vs-FiOne snapshot
-VALIDATION.md                # Dated official Lua 5.1 suite report
 TECHNICAL.md                 # Internal architecture and opcode reference
 AGENTS.md                    # Guidelines and invariants for AI coding agents
 CREDITS.md                   # Authorship claims and project provenance
-opencode.example.json        # Portable local-agent/MCP config template
-tools/                       # Maintained tools; experiments/ is historical (see tools/README.md)
-benchmarks/unified/          # 24-workload breadth suite
-benchmarks/pipeline/         # Benchmarks Game + microbenchmarks, MIPS
-benchmarks/official/         # Official PUC-Rio Lua 5.1 suite runner
-benchmarks/ingame/           # Scrap Mechanic results (3 VMs, JIT on/off)
+tools/                       # Dispatch-tree maintenance (see tools/README.md)
 run_all_tests.lua            # Automated test runner
 tests/                       # 17 test modules + test suite documentation
 LICENSE                      # MIT License

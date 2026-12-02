@@ -1,7 +1,7 @@
 # Credits and provenance
 
 This file records authorship claims and project history. It is not a technical
-source of truth; see `README.md`, `TECHNICAL.md`, and the benchmark reports for facts.
+source of truth; see `README.md` and `TECHNICAL.md` for facts.
 
 > ## 🚀 About the Project
 >

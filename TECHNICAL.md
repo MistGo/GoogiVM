@@ -1,6 +1,6 @@
 # GoogiVM Technical Guide
 
-This document explains how **GoogiVM** (`custom_loadstring_full.lua`) compiles and executes Lua 5.1 source code. For public API usage and benchmarks, see [`README.md`](README.md).
+This document explains how **GoogiVM** (`custom_loadstring_full.lua`) compiles and executes Lua 5.1 source code. For public API usage, see [`README.md`](README.md).
 
 ---
 

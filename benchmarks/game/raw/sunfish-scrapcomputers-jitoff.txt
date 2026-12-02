@@ -1,6 +1,0 @@
-# sunfish.lua on GoogiVM and the SComputers copy of FiOne, LuaJIT -joff, best of 3
-# FiOne source: SComputers workshop mod, Scripts/FiOne_lua/source.lua
-GoogiVM 12.879 s
-FiOne   17.328 s
-GoogiVM is 1.35x faster
-digest 49002863/-0
