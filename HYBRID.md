@@ -134,6 +134,14 @@ shape-based, not workload templates.
 Held-out real libraries are neutral on their own (1.003x): they are parser /
 serializer code, not numeric loops. Tier 1 does not replace Tier 2.
 
+### Compile cache (experimental)
+
+`options.cache=true` caches the compiled **root prototype**, keyed by
+`source + sourceName + noFuse + tier2`. Closures are still created per call, so
+environments do not leak; the cache is bounded to 64 entries. Measured on 2000
+repeated compilations: **235 ms -> 4 ms (~58x)**. This is a compile/load cache,
+not an execution accelerator; default `cache=false`.
+
 ### Tier 2
 
 An experimental `options.tier2` path is present on this branch. It uses a

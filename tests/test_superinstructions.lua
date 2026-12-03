@@ -1754,4 +1754,18 @@ return #log, table.concat(log, ",")
             t.env, { maxInstructions = 1000 }))
         t:check(not pcall(f), "maxInstructions must abort a whole-loop fast path")
     end
+
+    -- The opt-in compile cache shares prototypes, not environments.
+    do
+        local src = "return function() return X end"
+        local e1, e2 = { X = 1 }, { X = 2 }
+        local f1 = assert(t.custom(src, e1,
+            { cache = true, sourceName = "cache-test" }))()
+        local f2 = assert(t.custom(src, e2,
+            { cache = true, sourceName = "cache-test" }))()
+        t:check(f1() == 1 and f2() == 2, "compile cache must isolate env")
+        local f3 = assert(t.custom(src, e1,
+            { cache = false, sourceName = "cache-test" }))()
+        t:check(f3() == 1, "cache=false must compile normally")
+    end
 end

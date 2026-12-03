@@ -610,6 +610,10 @@ local host_globals = getfenv and getfenv(0) or nil
 -- while one context with the tables pre-attached costs two pool operations
 -- plus four field reads. Measured: a host -> guest entry of an empty function
 -- went from 500 ns to 345 ns, sort_records -21%.
+local proto_cache = {}
+local proto_cache_count = 0
+local PROTO_CACHE_MAX = 64
+
 local pool_ctx = {}
 local function new_ctx()
     return { __S = {}, __frames = {}, __free = {}, __cur = {} }
@@ -6134,6 +6138,7 @@ local function custom_loadstring(source, env, opts)
     -- how much of the benchmark win comes from fusions.
     local no_fuse = (opts and opts.noFuse == true)
     tier2_enabled = (opts and opts.tier2 == true) or false
+    local cache_enabled = (opts and opts.cache == true)
 
     local original_source = source
     -- Runtime locations keep the caller's sourceName verbatim (the documented
@@ -11291,9 +11296,25 @@ local function custom_loadstring(source, env, opts)
         return proto
     end
 
-    local ok, proto = pcall(compile)
+    local key, proto
+    if cache_enabled then
+        key = sourceName .. "\0" .. source .. "\0" ..
+            (no_fuse and "1" or "0") .. (tier2_enabled and "1" or "0")
+        proto = proto_cache[key]
+        if proto then
+            return make_closure(proto, {}, env, true)
+        end
+    end
+    local ok
+    local compiled
+    ok, compiled = pcall(compile)
     if not ok then
-        return nil, tostring(proto)
+        return nil, tostring(compiled)
+    end
+    proto = compiled
+    if cache_enabled and proto_cache_count < PROTO_CACHE_MAX then
+        proto_cache_count = proto_cache_count + 1
+        proto_cache[key] = proto
     end
     return make_closure(proto, {}, env, true)
 end
