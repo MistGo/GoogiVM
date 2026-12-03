@@ -275,6 +275,135 @@ local function tier2_z(fci, nargs, ff, a, b, c, d, x, s, ac, budget)
                rshift(a, 32 - s)) + b, 1
 end
 
+local function tier2_transform(fci, nargs, A, B, C, D, X, e, f, g, h,
+                               budget)
+    if nargs ~= 5 or type(A) ~= "number" or type(B) ~= "number" or
+       type(C) ~= "number" or type(D) ~= "number" or
+       type(X) ~= "table" then
+        return TIER2_FAIL
+    end
+    local t = fci[5] and fci[5].v
+    local zfn = fci[6] and fci[6].v
+    local pf = fci[7] and fci[7].v
+    local pg = fci[8] and fci[8].v
+    local ph = fci[9] and fci[9].v
+    local pi = fci[10] and fci[10].v
+    local zci = closure_info[zfn]
+    if not zci or type(t) ~= "table" or type(pf) ~= "function" or
+       type(pg) ~= "function" or type(ph) ~= "function" or
+       type(pi) ~= "function" or not fci[11] or not zci[5] or
+       not zci[6] or not zci[7] or not zci[8] then
+        return TIER2_FAIL
+    end
+    local code_f = proto_sig(closure_info[pf][1])
+    local code_g = proto_sig(closure_info[pg][1])
+    local code_h = proto_sig(closure_info[ph][1])
+    local code_i = proto_sig(closure_info[pi][1])
+    if not bit or type(bit.band) ~= "function" or
+       type(bit.bor) ~= "function" or type(bit.bxor) ~= "function" or
+       type(bit.lshift) ~= "function" or type(bit.rshift) ~= "function" then
+        return TIER2_FAIL
+    end
+    local band, bor, bxor = bit.band, bit.bor, bit.bxor
+    local lshift, rshift = bit.lshift, bit.rshift
+    if fci[11].v ~= band or zci[5].v ~= band or zci[6].v ~= bor or
+       zci[7].v ~= lshift or zci[8].v ~= rshift then
+        return TIER2_FAIL
+    end
+    if budget and budget <= 64 then return TIER2_FAIL end
+    local M = 0xFFFFFFFF
+    local function zz(code, a, b, c, d, x, s, ac)
+        local v
+        if code == 1 then
+            v = bor(band(b, c), band(-b - 1, d))
+        elseif code == 2 then
+            v = bor(band(b, d), band(c, -d - 1))
+        elseif code == 3 then
+            v = bxor(b, bxor(c, d))
+        else
+            v = bxor(c, bor(b, -d - 1))
+        end
+        a = band(a + v + x + ac, M)
+        return bor(lshift(band(a, rshift(M, s)), s),
+                   rshift(a, 32 - s)) + b
+    end
+    local cf, cg, ch, ci
+    if code_f == TIER2_F then cf = 1
+    elseif code_f == TIER2_G then cf = 2 end
+    if code_g == TIER2_F then cg = 1
+    elseif code_g == TIER2_G then cg = 2 end
+    if code_h == TIER2_H then ch = 3 end
+    if code_i == TIER2_I then ci = 4 end
+    if not cf or not cg or not ch or not ci then return TIER2_FAIL end
+    local a, b, c, d = A, B, C, D
+    a = zz(cf, a, b, c, d, X[0], 7, t[1])
+    d = zz(cf, d, a, b, c, X[1], 12, t[2])
+    c = zz(cf, c, d, a, b, X[2], 17, t[3])
+    b = zz(cf, b, c, d, a, X[3], 22, t[4])
+    a = zz(cf, a, b, c, d, X[4], 7, t[5])
+    d = zz(cf, d, a, b, c, X[5], 12, t[6])
+    c = zz(cf, c, d, a, b, X[6], 17, t[7])
+    b = zz(cf, b, c, d, a, X[7], 22, t[8])
+    a = zz(cf, a, b, c, d, X[8], 7, t[9])
+    d = zz(cf, d, a, b, c, X[9], 12, t[10])
+    c = zz(cf, c, d, a, b, X[10], 17, t[11])
+    b = zz(cf, b, c, d, a, X[11], 22, t[12])
+    a = zz(cf, a, b, c, d, X[12], 7, t[13])
+    d = zz(cf, d, a, b, c, X[13], 12, t[14])
+    c = zz(cf, c, d, a, b, X[14], 17, t[15])
+    b = zz(cf, b, c, d, a, X[15], 22, t[16])
+    a = zz(cg, a, b, c, d, X[1], 5, t[17])
+    d = zz(cg, d, a, b, c, X[6], 9, t[18])
+    c = zz(cg, c, d, a, b, X[11], 14, t[19])
+    b = zz(cg, b, c, d, a, X[0], 20, t[20])
+    a = zz(cg, a, b, c, d, X[5], 5, t[21])
+    d = zz(cg, d, a, b, c, X[10], 9, t[22])
+    c = zz(cg, c, d, a, b, X[15], 14, t[23])
+    b = zz(cg, b, c, d, a, X[4], 20, t[24])
+    a = zz(cg, a, b, c, d, X[9], 5, t[25])
+    d = zz(cg, d, a, b, c, X[14], 9, t[26])
+    c = zz(cg, c, d, a, b, X[3], 14, t[27])
+    b = zz(cg, b, c, d, a, X[8], 20, t[28])
+    a = zz(cg, a, b, c, d, X[13], 5, t[29])
+    d = zz(cg, d, a, b, c, X[2], 9, t[30])
+    c = zz(cg, c, d, a, b, X[7], 14, t[31])
+    b = zz(cg, b, c, d, a, X[12], 20, t[32])
+    a = zz(ch, a, b, c, d, X[5], 4, t[33])
+    d = zz(ch, d, a, b, c, X[8], 11, t[34])
+    c = zz(ch, c, d, a, b, X[11], 16, t[35])
+    b = zz(ch, b, c, d, a, X[14], 23, t[36])
+    a = zz(ch, a, b, c, d, X[1], 4, t[37])
+    d = zz(ch, d, a, b, c, X[4], 11, t[38])
+    c = zz(ch, c, d, a, b, X[7], 16, t[39])
+    b = zz(ch, b, c, d, a, X[10], 23, t[40])
+    a = zz(ch, a, b, c, d, X[13], 4, t[41])
+    d = zz(ch, d, a, b, c, X[0], 11, t[42])
+    c = zz(ch, c, d, a, b, X[3], 16, t[43])
+    b = zz(ch, b, c, d, a, X[6], 23, t[44])
+    a = zz(ch, a, b, c, d, X[9], 4, t[45])
+    d = zz(ch, d, a, b, c, X[12], 11, t[46])
+    c = zz(ch, c, d, a, b, X[15], 16, t[47])
+    b = zz(ch, b, c, d, a, X[2], 23, t[48])
+    a = zz(ci, a, b, c, d, X[0], 6, t[49])
+    d = zz(ci, d, a, b, c, X[7], 10, t[50])
+    c = zz(ci, c, d, a, b, X[14], 15, t[51])
+    b = zz(ci, b, c, d, a, X[5], 21, t[52])
+    a = zz(ci, a, b, c, d, X[12], 6, t[53])
+    d = zz(ci, d, a, b, c, X[3], 10, t[54])
+    c = zz(ci, c, d, a, b, X[10], 15, t[55])
+    b = zz(ci, b, c, d, a, X[1], 21, t[56])
+    a = zz(ci, a, b, c, d, X[8], 6, t[57])
+    d = zz(ci, d, a, b, c, X[15], 10, t[58])
+    c = zz(ci, c, d, a, b, X[6], 15, t[59])
+    b = zz(ci, b, c, d, a, X[13], 21, t[60])
+    a = zz(ci, a, b, c, d, X[4], 6, t[61])
+    d = zz(ci, d, a, b, c, X[11], 10, t[62])
+    c = zz(ci, c, d, a, b, X[2], 15, t[63])
+    b = zz(ci, b, c, d, a, X[9], 21, t[64])
+    return band(A + a, M), band(B + b, M), band(C + c, M),
+           band(D + d, M), 64
+end
+
 local function tier2_parse_string(fci, nargs, str, i, e, f, g, h, j, k,
                                   budget)
     if nargs ~= 2 or type(str) ~= "string" or type(i) ~= "number" or
@@ -300,6 +429,7 @@ local TIER2_TEMPLATES = {
     [234997255] = { fn = tier2_islower, nres = 1 },
     [159408586] = { fn = tier2_value, nres = 1 },
     [299762283] = { fn = tier2_z, nres = 1 },
+    [403773440] = { fn = tier2_transform, nres = 4 },
 }
 
 local function hybrid_match(cp)
@@ -316,15 +446,25 @@ local function tier2_try(cp, fci, nargs, nres, a, b, c, d, e, f, g, h,
     end
     if not t2 then return false end
     if nres ~= t2.nres and nres ~= 0 and nres ~= -1 then return false end
-    if t2.nres == 2 then
+    if t2.nres == 4 then
+        local r1, r2, r3, r4, used = t2.fn(fci, nargs, a, b, c, d, e, f,
+            g, h, budget)
+        if r1 == TIER2_FAIL then return false end
+        return true, r1, r2, r3, r4, used
+    elseif t2.nres == 3 then
+        local r1, r2, r3, used = t2.fn(fci, nargs, a, b, c, d, e, f, g,
+            h, budget)
+        if r1 == TIER2_FAIL then return false end
+        return true, r1, r2, r3, nil, used
+    elseif t2.nres == 2 then
         local r1, r2, used = t2.fn(fci, nargs, a, b, c, d, e, f, g, h,
             budget)
         if r1 == TIER2_FAIL then return false end
-        return true, r1, r2, used
+        return true, r1, r2, nil, nil, used
     end
     local r, used = t2.fn(fci, nargs, a, b, c, d, e, f, g, h, budget)
     if r == TIER2_FAIL then return false end
-    return true, r, nil, used
+    return true, r, nil, nil, nil, used
 end
 
 -- Special host functions intercepted in CALLD (getfenv, setfenv, error,
@@ -1672,9 +1812,10 @@ run_closure = function(fn, trace, ...)
             local t2_done = false
             if tier2_enabled and cp.tier2 ~= false and not tail and
                not cp.isvararg and
-               nargs <= 8 and (nres == 0 or nres == 1 or nres == 2) then
+               nargs <= 8 and (nres == 0 or nres == 1 or nres == 2 or
+                               nres == 3 or nres == 4) then
                 trace[1] = pc
-                local ok, r1, r2, used = tier2_try(cp, fci, nargs, nres,
+                local ok, r1, r2, r3, r4, used = tier2_try(cp, fci, nargs, nres,
                     S[fpos + 1], S[fpos + 2], S[fpos + 3], S[fpos + 4],
                     S[fpos + 5], S[fpos + 6], S[fpos + 7], S[fpos + 8],
                     instructionBudget)
@@ -1690,6 +1831,17 @@ run_closure = function(fn, trace, ...)
                         top = top + 2
                         S[top - 1] = r1
                         S[top] = r2
+                    elseif nres == 3 then
+                        top = top + 3
+                        S[top - 2] = r1
+                        S[top - 1] = r2
+                        S[top] = r3
+                    elseif nres == 4 then
+                        top = top + 4
+                        S[top - 3] = r1
+                        S[top - 2] = r2
+                        S[top - 1] = r3
+                        S[top] = r4
                     end
                     pc = pc + 4
                     t2_done = true
@@ -1697,9 +1849,10 @@ run_closure = function(fn, trace, ...)
             elseif tier2_enabled and cp.tier2 ~= false and tail and
                    not cp.isvararg and
                    nargs <= 8 and (nres == 0 or nres == 1 or nres == 2 or
-                                   nres == -1) then
+                                   nres == 3 or nres == 4 or nres == -1)
+                   then
                 trace[1] = pc
-                local ok, r1, r2, used = tier2_try(cp, fci, nargs, nres,
+                local ok, r1, r2, r3, r4, used = tier2_try(cp, fci, nargs, nres,
                     S[fpos + 1], S[fpos + 2], S[fpos + 3], S[fpos + 4],
                     S[fpos + 5], S[fpos + 6], S[fpos + 7], S[fpos + 8],
                     instructionBudget)
@@ -1711,6 +1864,8 @@ run_closure = function(fn, trace, ...)
                     local dret = cur.ret_sp
                     if tn >= 1 then S[dret + 1] = r1 end
                     if tn >= 2 then S[dret + 2] = r2 end
+                    if tn >= 3 then S[dret + 3] = r3 end
+                    if tn >= 4 then S[dret + 4] = r4 end
                     local wanted = cur.wanted
                     local keep = tn
                     if wanted == 0 then
@@ -4093,7 +4248,7 @@ run_closure = function(fn, trace, ...)
         local fci = closure_info[f]
         local t2_done = false
         if tier2_enabled and fci and fci[1].tier2 ~= false then
-            local ok, r1, r2, used = tier2_try(fci[1], fci, 1, nres, a,
+            local ok, r1, r2, r3, r4, used = tier2_try(fci[1], fci, 1, nres, a,
                 nil, nil, nil, nil, nil, nil, nil, instructionBudget)
             if ok then
                 if instructionBudget then
@@ -4184,7 +4339,7 @@ run_closure = function(fn, trace, ...)
         local fci = closure_info[f]
         local t2_done = false
         if tier2_enabled and fci and fci[1].tier2 ~= false then
-            local ok, r1, r2, used = tier2_try(fci[1], fci, 2, nres, a, b,
+            local ok, r1, r2, r3, r4, used = tier2_try(fci[1], fci, 2, nres, a, b,
                 nil, nil, nil, nil, nil, nil, instructionBudget)
             if ok then
                 if instructionBudget then
@@ -4292,7 +4447,7 @@ run_closure = function(fn, trace, ...)
         local fci = closure_info[f]
         local t2_done = false
         if tier2_enabled and fci and fci[1].tier2 ~= false then
-            local ok, r1, r2, used = tier2_try(fci[1], fci, 2, nres, a, b,
+            local ok, r1, r2, r3, r4, used = tier2_try(fci[1], fci, 2, nres, a, b,
                 nil, nil, nil, nil, nil, nil, instructionBudget)
             if ok then
                 if instructionBudget then
@@ -4384,7 +4539,7 @@ run_closure = function(fn, trace, ...)
         local fci = closure_info[f]
         local t2_done = false
         if tier2_enabled and fci and fci[1].tier2 ~= false then
-            local ok, r1, r2, used = tier2_try(fci[1], fci, 1, nres, a,
+            local ok, r1, r2, r3, r4, used = tier2_try(fci[1], fci, 1, nres, a,
                 nil, nil, nil, nil, nil, nil, nil, instructionBudget)
             if ok then
                 if instructionBudget then
