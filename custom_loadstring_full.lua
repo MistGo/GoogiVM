@@ -28,6 +28,9 @@ local str_char = string.char
 local str_gsub = string.gsub
 local tconcat = table.concat
 local tostring = tostring
+local TOSTRING = tostring
+local TCONCAT = table.concat
+local TYPE = type
 local tonumber = tonumber
 local type = type
 local error = error
@@ -404,6 +407,114 @@ local function tier2_transform(fci, nargs, A, B, C, D, X, e, f, g, h,
            band(D + d, M), 64
 end
 
+local function tier2_scanstring(fci, nargs, str, pos, e, f, g, h, j, k,
+                                budget)
+    if nargs ~= 2 or type(str) ~= "string" or type(pos) ~= "number" or
+       pos < 1 or pos % 1 ~= 0 or getmetatable(str) ~= STRING_MT or
+       string.find ~= HOST_FIND or string.sub ~= HOST_SUB or
+       string.byte ~= HOST_BYTE or fci[5].v ~= HOST_FIND or
+       fci[7].v ~= HOST_SUB then
+        return TIER2_FAIL
+    end
+    local last = pos + 1
+    local q = string.find(str, '"', last, true)
+    if not q then return TIER2_FAIL end
+    local seg = string.sub(str, last, q - 1)
+    if string.find(seg, "[%z\1-\31\\]") then return TIER2_FAIL end
+    local used = q - pos + 1
+    if budget and budget <= used then return TIER2_FAIL end
+    return seg, q + 1, used
+end
+
+local function tier2_isupper(fci, nargs, s, e, f, g, h, i, j, k, budget)
+    if nargs ~= 1 or type(s) ~= "string" then return TIER2_FAIL end
+    local special = fci[5] and fci[5].v
+    if type(special) ~= "string" or getmetatable(s) ~= STRING_MT or
+       string.find ~= HOST_FIND or string.upper ~= HOST_UPPER then
+        return TIER2_FAIL
+    end
+    if budget and budget <= 1 then return TIER2_FAIL end
+    if string.find(special, s) then return false, 1 end
+    return string.upper(s) == s, 1
+end
+
+local function tier2_swapcase(fci, nargs, s, e, f, g, h, i, j, k,
+                              budget)
+    if nargs ~= 1 or type(s) ~= "string" or
+       getmetatable(s) ~= STRING_MT or string.sub ~= HOST_SUB or
+       string.lower ~= HOST_LOWER or string.upper ~= HOST_UPPER or
+       string.find ~= HOST_FIND or tconcat ~= TCONCAT then
+        return TIER2_FAIL
+    end
+    local isl = fci[5] and fci[5].v
+    local ifci = closure_info[isl]
+    local special = ifci and ifci[5] and ifci[5].v
+    if type(special) ~= "string" then return TIER2_FAIL end
+    local out, n = {}, 0
+    for i = 1, #s do
+        if budget then
+            budget = budget - 1
+            if budget <= 0 then return TIER2_FAIL end
+        end
+        local c = string.sub(s, i, i)
+        n = n + 1
+        if not string.find(special, c) and string.lower(c) == c then
+            out[n] = string.upper(c)
+        else
+            out[n] = string.lower(c)
+        end
+    end
+    return table.concat(out), n
+end
+
+local function tier2_getid(fci, nargs, self, v, e, f, g, h, i, j, budget)
+    if nargs ~= 2 or type(self) ~= "table" then
+        return TIER2_FAIL
+    end
+    local ids = self.ids
+    if type(ids) ~= "table" or getmetatable(ids) ~= nil or
+       type ~= TYPE or tostring ~= TOSTRING then
+        return TIER2_FAIL
+    end
+    local id = ids[v]
+    if not id then
+        local tv = type(v)
+        local base = ids[tv] or 0
+        if type(base) ~= "number" then return TIER2_FAIL end
+        id = base + 1
+        ids[v], ids[tv] = id, id
+    end
+    if budget and budget <= 1 then return TIER2_FAIL end
+    return tostring(id), 1
+end
+
+local function tier2_putvalue(fci, nargs, self, v, e, f, g, h, j, k,
+                              budget)
+    if nargs ~= 2 or type(self) ~= "table" then return TIER2_FAIL end
+    local buf = self.buf
+    local tv = type(v)
+    if type(buf) ~= "table" or getmetatable(buf) ~= nil or
+       type(buf.n) ~= "number" or string.find ~= HOST_FIND or
+       string.sub ~= HOST_SUB or string.lower ~= HOST_LOWER or
+       string.upper ~= HOST_UPPER or tostring ~= TOSTRING then
+        return TIER2_FAIL
+    end
+    local s
+    if tv == "number" or tv == "boolean" or tv == "nil" then
+        s = tostring(v)
+    elseif tv == "string" then
+        if string.find(v, "[%z\1-\31\\\"']") then return TIER2_FAIL end
+        s = '"' .. v .. '"'
+    else
+        return TIER2_FAIL
+    end
+    if budget and budget <= 1 then return TIER2_FAIL end
+    local n = buf.n + 1
+    buf.n = n
+    buf[n] = s
+    return nil, 1
+end
+
 local function tier2_parse_string(fci, nargs, str, i, e, f, g, h, j, k,
                                   budget)
     if nargs ~= 2 or type(str) ~= "string" or type(i) ~= "number" or
@@ -426,10 +537,15 @@ local TIER2_TEMPLATES = {
     [757936947] = { fn = tier2_next_char, nres = 1 },
     [834456629] = { fn = tier2_scanwhite, nres = 1 },
     [308010638] = { fn = tier2_parse_string, nres = 2 },
+    [77997571] = { fn = tier2_scanstring, nres = 2 },
     [234997255] = { fn = tier2_islower, nres = 1 },
     [159408586] = { fn = tier2_value, nres = 1 },
     [299762283] = { fn = tier2_z, nres = 1 },
     [403773440] = { fn = tier2_transform, nres = 4 },
+    [670969742] = { fn = tier2_putvalue, nres = 1 },
+    [951756667] = { fn = tier2_getid, nres = 1 },
+    [235616552] = { fn = tier2_isupper, nres = 1 },
+    [162125046] = { fn = tier2_swapcase, nres = 1 },
 }
 
 local function hybrid_match(cp)

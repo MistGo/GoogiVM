@@ -149,6 +149,11 @@ baseline VM with no partial assumptions.
 | sunfish `Position:value` | `159408586` | 1 | board/pst/`islower` guards |
 | md5 `z` | `299762283` | 1 | 8 args; `ff` = f/g/h/i by signature, host bit guards |
 | md5 `transform` | `403773440` | 4 | whole 64-round kernel; f/g/h/i by signature, host bit guards |
+| dkjson `scanstring` | `77997571` | 2 | simple strings; escapes/control fall back |
+| inspect `putValue` | `670969742` | 1 | scalars + simple strings into plain `buf`; tables fall back |
+| inspect `getId` | `951756667` | 1 | `ids` table + host type/tostring guards |
+| sunfish `isupper` | `235616552` | 1 | `special` upvalue + host upper guards |
+| sunfish `swapcase` | `162125046` | 1 | per-char case, `islower` special inlined |
 
 Tier 2 calls support 0-8 arguments, one to four results, and tail calls
 (`nres = -1`) through the same guarded path. A guard failure always executes the
@@ -158,16 +163,17 @@ Measured on held-out, `tier2=true`:
 
 | Workload | `-joff` | `-jon` |
 |---|---:|---:|
-| `rxi_json` | 1.646x | 1.810x |
-| `dkjson` | 1.190x | 1.230x |
-| `md5` | **5.586x** | **5.316x** |
-| `inspect` | 0.962x | 0.913x |
-| `sunfish` | 1.790x | 1.677x |
-| fast-lib geomean | **1.799x** | **1.785x** |
+| `rxi_json` | 1.626x | 1.755x |
+| `dkjson` | 1.297x | 1.461x |
+| `md5` | **5.318x** | **6.804x** |
+| `inspect` | 1.132x | 1.086x |
+| `sunfish` | 2.543x | 2.405x |
+| fast-lib geomean | **2.004x** | **2.146x** |
 
-`md5 transform` is the biggest new win: the whole 64-round kernel runs in host
-code with 4 results, and md5 rises to 5.59x / 5.32x. `inspect` still pays the
-uncovered-call / code-layout cost (0.96x / 0.91x). The remaining overhead
+`md5 transform` is the biggest win: the whole 64-round kernel runs in host code
+with 4 results. `inspect` is back above 1.0x after the scalar `putValue` path;
+`dkjson scanstring` and sunfish `isupper`/`swapcase` close most of the remaining
+coverage. The remaining overhead
 target is skipping Tier 2 checks for chunks with no matching prototypes.
 Default `tier2=false` leaves behavior and the test baseline unchanged; with
 Tier 1 plus the loop tests the baseline is now 18,947 checks on LuaJIT and
