@@ -147,8 +147,9 @@ baseline VM with no partial assumptions.
 | rxi/json `parse_string` | `308010638` | 2 | simple-string fast path; escapes/control fall back |
 | sunfish `islower` | `234997255` | 1 | `special` upvalue + host case guards |
 | sunfish `Position:value` | `159408586` | 1 | board/pst/`islower` guards |
+| md5 `z` | `299762283` | 1 | 8 args; `ff` = f/g/h/i by signature, host bit guards |
 
-Tier 2 calls support 0-4 arguments, one or two results, and tail calls
+Tier 2 calls support 0-8 arguments, one or two results, and tail calls
 (`nres = -1`) through the same guarded path. A guard failure always executes the
 original function in Tier 0.
 
@@ -156,15 +157,17 @@ Measured on held-out, `tier2=true`:
 
 | Workload | `-joff` | `-jon` |
 |---|---:|---:|
-| `rxi_json` | 1.640x | 1.780x |
-| `dkjson` | 1.229x | 1.225x |
-| `md5` | 0.971x | 0.949x |
-| `inspect` | 0.972x | 1.063x |
-| `sunfish` | 1.720x | 1.821x |
-| fast-lib geomean | **1.268x** | **~1.29x** |
+| `rxi_json` | 1.609x | 1.838x |
+| `dkjson` | 1.194x | 1.227x |
+| `md5` | **1.828x** | **2.372x** |
+| `inspect` | 1.017x | 0.971x |
+| `sunfish` | 1.763x | 1.636x |
+| fast-lib geomean | **1.445x** | **1.534x** |
 
-`md5` has no template and pays the uncovered-call / code-layout cost. `inspect`
-is close to neutral. The next overhead target is skipping Tier 2 checks for
-chunks with no matching prototypes. Default `tier2=false` leaves behavior and
-the test baseline unchanged; with Tier 1 plus the loop tests the baseline is
-now 18,947 checks on LuaJIT and 18,923 on Lua 5.4.
+`md5 z` is the biggest new win: it removes the per-round guest frame for the
+8-argument bit kernel and lifts md5 to 1.83x / 2.37x. `inspect` is back to
+neutral. The remaining overhead
+target is skipping Tier 2 checks for chunks with no matching prototypes.
+Default `tier2=false` leaves behavior and the test baseline unchanged; with
+Tier 1 plus the loop tests the baseline is now 18,947 checks on LuaJIT and
+18,923 on Lua 5.4.

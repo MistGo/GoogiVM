@@ -56,7 +56,8 @@ local closure_info = setmetatable({}, { __mode = "kv" })
 -- The guards fail closed; the caller falls back to the normal CALLD path.
 local TIER2_FAIL = {}
 local tier2_enabled = false
-local function tier2_next_char(fci, nargs, str, idx, set, negate, budget)
+local function tier2_next_char(fci, nargs, str, idx, set, negate,
+                               e, f, g, h, budget)
     if nargs ~= 4 or type(str) ~= "string" or type(idx) ~= "number" or
        type(set) ~= "table" then
         return TIER2_FAIL
@@ -75,7 +76,8 @@ local function tier2_next_char(fci, nargs, str, idx, set, negate, budget)
     return #str + 1, used
 end
 
-local function tier2_scanwhite(fci, nargs, str, pos, budget)
+local function tier2_scanwhite(fci, nargs, str, pos, e, f, g, h, i, j,
+                               budget)
     if nargs ~= 2 or type(str) ~= "string" or type(pos) ~= "number" then
         return TIER2_FAIL
     end
@@ -134,7 +136,8 @@ local HOST_FIND, HOST_SUB, HOST_BYTE = string.find, string.sub, string.byte
 local HOST_LOWER, HOST_UPPER = string.lower, string.upper
 local HOST_ABS, HOST_FLOOR = math.abs, math.floor
 
-local function tier2_value(fci, nargs, self, move, budget)
+local function tier2_value(fci, nargs, self, move, e, f, g, h, i, j,
+                           budget)
     if nargs ~= 2 or type(self) ~= "table" or type(move) ~= "table" then
         return TIER2_FAIL
     end
@@ -214,7 +217,7 @@ local function tier2_value(fci, nargs, self, move, budget)
     return score, 1
 end
 
-local function tier2_islower(fci, nargs, s, budget)
+local function tier2_islower(fci, nargs, s, e, f, g, h, i, j, k, budget)
     if nargs ~= 1 or type(s) ~= "string" then return TIER2_FAIL end
     local special = fci[5] and fci[5].v
     if type(special) ~= "string" or getmetatable(s) ~= STRING_MT or
@@ -226,7 +229,54 @@ local function tier2_islower(fci, nargs, s, budget)
     return string.lower(s) == s, 1
 end
 
-local function tier2_parse_string(fci, nargs, str, i, budget)
+local TIER2_F, TIER2_G = 58865085, 740133830
+local TIER2_H, TIER2_I = 688132173, 523496132
+
+local function tier2_z(fci, nargs, ff, a, b, c, d, x, s, ac, budget)
+    if nargs ~= 8 or type(ff) ~= "function" or
+       type(a) ~= "number" or type(b) ~= "number" or
+       type(c) ~= "number" or type(d) ~= "number" or
+       type(x) ~= "number" or type(s) ~= "number" or
+       type(ac) ~= "number" then
+        return TIER2_FAIL
+    end
+    local fci_ff = closure_info[ff]
+    if not fci_ff then return TIER2_FAIL end
+    local fsig = proto_sig(fci_ff[1])
+    if not bit or type(bit.band) ~= "function" or
+       type(bit.bor) ~= "function" or type(bit.bxor) ~= "function" or
+       type(bit.lshift) ~= "function" or type(bit.rshift) ~= "function" then
+        return TIER2_FAIL
+    end
+    local bxor = bit.bxor
+    local band = fci[5] and fci[5].v
+    local bor = fci[6] and fci[6].v
+    local lshift = fci[7] and fci[7].v
+    local rshift = fci[8] and fci[8].v
+    if band ~= bit.band or bor ~= bit.bor or
+       lshift ~= bit.lshift or rshift ~= bit.rshift then
+        return TIER2_FAIL
+    end
+    local ffv
+    if fsig == TIER2_F then
+        ffv = bor(band(b, c), band(-b - 1, d))
+    elseif fsig == TIER2_G then
+        ffv = bor(band(b, d), band(c, -d - 1))
+    elseif fsig == TIER2_H then
+        ffv = bxor(b, bxor(c, d))
+    elseif fsig == TIER2_I then
+        ffv = bxor(c, bor(b, -d - 1))
+    else
+        return TIER2_FAIL
+    end
+    if budget and budget <= 1 then return TIER2_FAIL end
+    a = band(a + ffv + x + ac, 0xFFFFFFFF)
+    return bor(lshift(band(a, rshift(0xFFFFFFFF, s)), s),
+               rshift(a, 32 - s)) + b, 1
+end
+
+local function tier2_parse_string(fci, nargs, str, i, e, f, g, h, j, k,
+                                  budget)
     if nargs ~= 2 or type(str) ~= "string" or type(i) ~= "number" or
        i < 1 or i % 1 ~= 0 or getmetatable(str) ~= STRING_MT or
        string.find ~= HOST_FIND or string.sub ~= HOST_SUB or
@@ -249,6 +299,7 @@ local TIER2_TEMPLATES = {
     [308010638] = { fn = tier2_parse_string, nres = 2 },
     [234997255] = { fn = tier2_islower, nres = 1 },
     [159408586] = { fn = tier2_value, nres = 1 },
+    [299762283] = { fn = tier2_z, nres = 1 },
 }
 
 local function hybrid_match(cp)
@@ -256,7 +307,8 @@ local function hybrid_match(cp)
     return TIER2_TEMPLATES[proto_sig(cp)] or false
 end
 
-local function tier2_try(cp, fci, nargs, nres, a, b, c, d, budget)
+local function tier2_try(cp, fci, nargs, nres, a, b, c, d, e, f, g, h,
+                         budget)
     local t2 = cp.tier2
     if t2 == nil then
         t2 = hybrid_match(cp)
@@ -265,11 +317,12 @@ local function tier2_try(cp, fci, nargs, nres, a, b, c, d, budget)
     if not t2 then return false end
     if nres ~= t2.nres and nres ~= 0 and nres ~= -1 then return false end
     if t2.nres == 2 then
-        local r1, r2, used = t2.fn(fci, nargs, a, b, c, d, budget)
+        local r1, r2, used = t2.fn(fci, nargs, a, b, c, d, e, f, g, h,
+            budget)
         if r1 == TIER2_FAIL then return false end
         return true, r1, r2, used
     end
-    local r, used = t2.fn(fci, nargs, a, b, c, d, budget)
+    local r, used = t2.fn(fci, nargs, a, b, c, d, e, f, g, h, budget)
     if r == TIER2_FAIL then return false end
     return true, r, nil, used
 end
@@ -1619,10 +1672,11 @@ run_closure = function(fn, trace, ...)
             local t2_done = false
             if tier2_enabled and cp.tier2 ~= false and not tail and
                not cp.isvararg and
-               nargs <= 4 and (nres == 0 or nres == 1 or nres == 2) then
+               nargs <= 8 and (nres == 0 or nres == 1 or nres == 2) then
                 trace[1] = pc
                 local ok, r1, r2, used = tier2_try(cp, fci, nargs, nres,
                     S[fpos + 1], S[fpos + 2], S[fpos + 3], S[fpos + 4],
+                    S[fpos + 5], S[fpos + 6], S[fpos + 7], S[fpos + 8],
                     instructionBudget)
                 if ok then
                     if instructionBudget then
@@ -1642,11 +1696,12 @@ run_closure = function(fn, trace, ...)
                 end
             elseif tier2_enabled and cp.tier2 ~= false and tail and
                    not cp.isvararg and
-                   nargs <= 4 and (nres == 0 or nres == 1 or nres == 2 or
+                   nargs <= 8 and (nres == 0 or nres == 1 or nres == 2 or
                                    nres == -1) then
                 trace[1] = pc
                 local ok, r1, r2, used = tier2_try(cp, fci, nargs, nres,
                     S[fpos + 1], S[fpos + 2], S[fpos + 3], S[fpos + 4],
+                    S[fpos + 5], S[fpos + 6], S[fpos + 7], S[fpos + 8],
                     instructionBudget)
                 if ok then
                     if instructionBudget then
@@ -4039,7 +4094,7 @@ run_closure = function(fn, trace, ...)
         local t2_done = false
         if tier2_enabled and fci and fci[1].tier2 ~= false then
             local ok, r1, r2, used = tier2_try(fci[1], fci, 1, nres, a,
-                nil, nil, nil, instructionBudget)
+                nil, nil, nil, nil, nil, nil, nil, instructionBudget)
             if ok then
                 if instructionBudget then
                     instructionBudget = instructionBudget - (used or 0)
@@ -4130,7 +4185,7 @@ run_closure = function(fn, trace, ...)
         local t2_done = false
         if tier2_enabled and fci and fci[1].tier2 ~= false then
             local ok, r1, r2, used = tier2_try(fci[1], fci, 2, nres, a, b,
-                nil, nil, instructionBudget)
+                nil, nil, nil, nil, nil, nil, instructionBudget)
             if ok then
                 if instructionBudget then
                     instructionBudget = instructionBudget - (used or 0)
@@ -4238,7 +4293,7 @@ run_closure = function(fn, trace, ...)
         local t2_done = false
         if tier2_enabled and fci and fci[1].tier2 ~= false then
             local ok, r1, r2, used = tier2_try(fci[1], fci, 2, nres, a, b,
-                nil, nil, instructionBudget)
+                nil, nil, nil, nil, nil, nil, instructionBudget)
             if ok then
                 if instructionBudget then
                     instructionBudget = instructionBudget - (used or 0)
@@ -4330,7 +4385,7 @@ run_closure = function(fn, trace, ...)
         local t2_done = false
         if tier2_enabled and fci and fci[1].tier2 ~= false then
             local ok, r1, r2, used = tier2_try(fci[1], fci, 1, nres, a,
-                nil, nil, nil, instructionBudget)
+                nil, nil, nil, nil, nil, nil, nil, instructionBudget)
             if ok then
                 if instructionBudget then
                     instructionBudget = instructionBudget - (used or 0)
