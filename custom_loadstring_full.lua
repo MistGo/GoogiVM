@@ -742,6 +742,7 @@ local FOP = {
 
     CALL_U_RR2 = 181, CALL_U_RR1 = 182,
     CALL_R_RR2 = 183, CALL_R_RR1 = 184,
+    CALL_METHOD_RR1 = 121,
 
     -- `{v, v + k1, v + k2}` built directly into an existing local.
     NEWTABLE_LIST3_RK = 185,
@@ -3256,7 +3257,7 @@ run_closure = function(fn, trace, ...)
                                 end
                             else
                                 if op < 133 then
-                                    if op < 117 then
+                                    if op < 118 then
                                         if op < 114 then
                                             if op == 113 then
         local r = base + C[pc + 1]
@@ -3354,7 +3355,8 @@ run_closure = function(fn, trace, ...)
                                                 error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
                                             end
                                         else
-                                            if op == 114 then
+                                            if op < 116 then
+                                                if op == 114 then
         local r = base + C[pc + 1]
         local step = S[r + 2]
         local limit = S[r + 1]
@@ -3417,7 +3419,7 @@ run_closure = function(fn, trace, ...)
         else
             pc = pc + 4
         end
-                                            elseif op == 115 then
+                                                elseif op == 115 then
         local r = base + C[pc + 1]
         local step = S[r + 2]
         local limit = S[r + 1]
@@ -3478,7 +3480,11 @@ run_closure = function(fn, trace, ...)
         else
             pc = pc + 4
         end
-                                            elseif op == 116 then
+                                                else
+                                                    error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                                end
+                                            else
+                                                if op == 116 then
         local r = base + C[pc + 1]
         local step = S[r + 2]
         local limit = S[r + 1]
@@ -3497,8 +3503,28 @@ run_closure = function(fn, trace, ...)
         else
             pc = pc + 4
         end
-                                            else
-                                                error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                                elseif op == 117 then
+        local r = base + C[pc + 1]
+        local step = S[r + 2]
+        local limit = S[r + 1]
+        local idx = S[r] + step
+        if (step > 0 and idx <= limit) or
+           (step < 0 and idx >= limit) then
+            S[r] = idx
+            S[base + C[pc + 2]] = idx
+            local b = C[pc + 3]
+            trace[1] = b
+            local a = base + C[b + 1]
+            local b2 = base + C[b + 2]
+            S[a] = S[a] - S[b2]
+            local nxt = b + 16
+            if nxt ~= pc then pc = nxt end
+        else
+            pc = pc + 4
+        end
+                                                else
+                                                    error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                                end
                                             end
                                         end
                                     else
@@ -3563,6 +3589,73 @@ run_closure = function(fn, trace, ...)
         else
             pc = C[pc + 14]
         end
+                                        elseif op == 121 then
+        local kind = C[pc + 1]
+        local oi = C[pc + 2]
+        local obj
+        if kind == 1 then obj = S[base + oi] else obj = U[oi + 4].v end
+        local f = obj[K[C[pc + 3]]]
+        local arg = S[base + C[pc + 4]]
+        local nres = C[pc + 8]
+        local fci = closure_info[f]
+        if fci and not fci[1].isvararg and
+           (not limits.maxCallDepth or fi < limits.maxCallDepth) then
+            local cp = fci[1]
+            local fpos = top + 1
+            S[fpos] = obj
+            S[fpos + 1] = arg
+            local cmax = cp.maxreg
+            for j = 3, cmax do S[fpos + j - 1] = nil end
+            cur.pc = pc + 20
+            cur.line = p.lines and p.lines[pc]
+            frames[fi] = cur
+            local nfree = free_frame_count
+            local frame
+            if nfree > 0 then
+                frame = free_frames[nfree]
+                free_frames[nfree] = nil
+                free_frame_count = nfree - 1
+            else
+                frame = {}
+            end
+            local cenv = fci[2]
+            if fci[3] and getfenv then cenv = getfenv(f) end
+            frame.p = cp
+            frame.ups = fci
+            frame.base = fpos
+            frame.pc = 1
+            frame.ret_sp = top
+            frame.wanted = nres
+            frame.va = nil
+            frame.env = cenv
+            frame.cl = f
+            frame.line = nil
+            frame.callname = p.callnames and p.callnames[pc]
+            frame.callwhat = p.callnamewhat and p.callnamewhat[pc]
+            cur = frame
+            fi = fi + 1
+            frames[fi] = cur
+            trace.cur = cur
+            trace.fi = fi
+            p = cp
+            C = cp.code
+            K = cp.consts
+            U = fci
+            e = cenv
+            base = fpos - 1
+            maxreg = cmax
+            va = nil
+            pc = cp.entry or 1
+            top = fpos + cmax - 1
+        else
+            last_native_fn = f
+            local r = f(obj, arg)
+            if nres == 1 then
+                top = top + 1
+                S[top] = r
+            end
+            pc = pc + 20
+        end
                                         elseif op == 118 then
         local r = base + C[pc + 1]
         local step = S[r + 2]
@@ -3576,25 +3669,6 @@ run_closure = function(fn, trace, ...)
             trace[1] = b
             local a = base + C[b + 1]
             S[a] = S[a] - K[C[b + 2]]
-            local nxt = b + 16
-            if nxt ~= pc then pc = nxt end
-        else
-            pc = pc + 4
-        end
-                                        elseif op == 117 then
-        local r = base + C[pc + 1]
-        local step = S[r + 2]
-        local limit = S[r + 1]
-        local idx = S[r] + step
-        if (step > 0 and idx <= limit) or
-           (step < 0 and idx >= limit) then
-            S[r] = idx
-            S[base + C[pc + 2]] = idx
-            local b = C[pc + 3]
-            trace[1] = b
-            local a = base + C[b + 1]
-            local b2 = base + C[b + 2]
-            S[a] = S[a] - S[b2]
             local nxt = b + 16
             if nxt ~= pc then pc = nxt end
         else
@@ -7886,6 +7960,28 @@ local function custom_loadstring(source, env, opts)
                    can(pos, 2) then
                     put(pos, FOP.JMPNIL_LOCAL, co[pos + 1], co[pos + 5], 0, 2)
                     return pos + 8
+                end
+
+                -- `a:m(x)`, non-tail: fuse method lookup, receiver, one
+                -- argument and the call setup. Tier2 templates key on the
+                -- prototype signature, so this stays off in that mode.
+                if not tier2_enabled and pos + 20 <= n and
+                   (co[pos] == GETLOCAL or co[pos] == GETUPVAL) and
+                   co[pos + 4] == SELF and
+                   co[pos + 8] == MARK and
+                   co[pos + 12] == GETLOCAL and
+                   co[pos + 16] == CALLD and
+                   co[pos + 17] == co[pos + 9] and
+                   (co[pos + 18] == 0 or co[pos + 18] == 1) and
+                   co[pos + 19] == 0 and
+                   (pos + 20 > n or co[pos + 20] ~= PEEK) and
+                   can(pos, 5) then
+                    put(pos, FOP.CALL_METHOD_RR1,
+                        (co[pos] == GETLOCAL) and 1 or 2,
+                        co[pos + 1], co[pos + 5], 5)
+                    co[pos + 4] = co[pos + 13]
+                    co[pos + 8] = co[pos + 18]
+                    return pos + 20
                 end
 
                 -- `a:m(...)`: the method lookup and the call register in one

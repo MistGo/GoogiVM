@@ -75,7 +75,8 @@ return function(t)
             { 99, "CMP_FIELDS", "local a={id=1} local b={id=2} return a.id < b.id" },
             { 100, "INDEX_ADD_OR_K", "local t={} for i=1,3 do t[i]=(t[i] or 0)+1 end return t" },
             { 101, "INDEX_OR_K", "local t={} local s=0 for i=1,3 do t[i]=(t[i] or 0)+i end return t" },
-            { 104, "METHOD_PREP", "local t={m=function(self,x) return x end} local s=1 local r=t:m(s) return r" },
+            { 104, "METHOD_PREP", "local t={m=function(self,x,y) return x+y end} local s=1 local r=t:m(s,2) return r" },
+            { 121, "CALL_METHOD_RR1", "local t={m=function(self,x) return x end} local s=1 local r=t:m(s) return r" },
             { 105, "CALL_INDEX_PREP", "local t={f=function(x) return x end} local k='f' local s=1 local r=t[k](s) return r" },
             { 106, "FIELD_ASSIGN_SELF", "local o={f=1} local function m(self,x) self.f = self.f + x end m(o,2) return o.f" },
             { 107, "ASSIGN_UV_K", "local n=0 local function f() n = n + 1 return n end f() return n" },
@@ -103,6 +104,13 @@ return bump() + bump()
         t:check(has_setcell, "upvalue inlining emits SETCELL in the caller")
         t:check(not has_calld, "upvalue inlining leaves no CALLD in the caller")
     end
+
+    -- Method-call superblock: guest method, native method, metatable lookup,
+    -- and the statement form (zero results).
+    t:expect("local o={x=2,m=function(self,x) return self.x+x end} local r=o:m(3) return r", P(5))
+    t:expect("local o={x=1,m=function(self,x) self.x=self.x+x end} o:m(2) return o.x", P(3))
+    t:expect("local o='ab' local n=2 local r=o:rep(n) return r", P("abab"))
+    t:expect("local mt={__index={m=function(self,x) return x*2 end}} local o=setmetatable({},mt) local r=o:m(4) return r", P(8))
 
     -- Local arithmetic assignment fusion.
     t:expect("local s=0; for i=1,1000 do s=s+i end; return s", P(500500))

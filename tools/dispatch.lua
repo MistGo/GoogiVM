@@ -306,9 +306,8 @@ local function walk(i, stop, lo, hi)
     if kind == "eq" then
         for idx, b in ipairs(node.branches) do
             local _, op = cond_of(T, node, idx)
-            if op < lo or op > hi then
-                error(string.format("op %d outside its range [%d,%d]", op, lo, hi))
-            end
+            -- New opcodes may be placed in any old leaf for the first
+            -- regeneration; the tree is rebuilt from `bodies`.
             if bodies[op] then error("duplicate opcode " .. op) end
             if b.body_stop < b.body_start then error("empty body for op " .. op) end
             bodies[op] = body_text(b.body_start, b.body_stop)
