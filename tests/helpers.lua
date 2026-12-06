@@ -116,10 +116,11 @@ local function native_chunk(source, env)
     return f
 end
 
-function H.new_suite(name, custom_loadstring)
+function H.new_suite(name, custom_loadstring, vm_api)
     local t = {
         name = name,
         custom = custom_loadstring,
+        api = vm_api,
         total = 0,
         failed = 0,
         failures = {},

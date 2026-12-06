@@ -62,6 +62,37 @@ return a, b, c
     t:expect("local function f(...) return ... end local function g(...) return select('#', ...), ... end return g(f(1, 2, 3))", P(3, 1, 2, 3))
     t:expect("local function f(...) return select('#', ...), ... end return f(1, nil, 3)", P(3, 1, nil, 3))
 
+    -- Direct fused vararg frames: five-argument local/upvalue/global calls.
+    t:expect([[
+local function f(a, b, c, ...)
+    return a, b, c, select('#', ...), ...
+end
+local f2 = f
+local a, b, c, n, x, y = f2(1, 2, 3, 4, 5)
+return a, b, c, n, x, y
+]], P(1, 2, 3, 2, 4, 5))
+    t:expect([[
+local function f(a, b, ...)
+    return a, b, select('#', ...), ...
+end
+local function g(...)
+    return f(1, 2, 3, 4)
+end
+return g()
+]], P(1, 2, 2, 3, 4))
+    t:expect([[
+f = function(a, b, ...)
+    return a, b, select('#', ...), ...
+end
+return f(1, 2, 3, 4, 5)
+]], P(1, 2, 3, 3, 4, 5))
+    t:expect([[
+local function f(a, ...)
+    return arg[1], arg[2], arg.n
+end
+return f(0, 7, 8)
+]], P(7, 8, 2))
+
     -- Top-level chunk is vararg.
     t:expect("return ...", P(7, 8, 9), t.env, 7, 8, 9)
     t:expect("return select('#', ...)", P(2), t.env, nil, nil)

@@ -7,7 +7,7 @@
 -- (for example # on tables with holes) follow the Lua host.
 
 local H = dofile("tests/helpers.lua")
-local custom_loadstring = dofile("custom_loadstring_full.lua")
+local custom_loadstring, vm_api = dofile("custom_loadstring_full.lua")
 
 local modules = {
     "test_lexer",
@@ -23,6 +23,7 @@ local modules = {
     "test_host_interop",
     "test_regressions",
     "test_superinstructions",
+    "test_tier2",
     "test_fuzz",
     "test_stress",
     "test_limits",
@@ -37,7 +38,7 @@ for i = 1, #modules do
     local name = modules[i]
     local path = "tests/" .. name .. ".lua"
     local ok, fn = pcall(dofile, path)
-    local t = H.new_suite(name, custom_loadstring)
+    local t = H.new_suite(name, custom_loadstring, vm_api)
 
     if not ok then
         t:check(false, "cannot load " .. path .. ": " .. tostring(fn))

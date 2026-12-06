@@ -259,4 +259,50 @@ return ok, e:find("\n", 1, true) == nil
     local c = assert(t:compile("x = 1; return nil + 1", env))
     local ok = pcall(c)
     t:check(not ok and env.x == 1, "side effects before runtime error")
+
+    -- A closure returned to the host is called outside the chunk's pcall, so
+    -- it must format its own runtime errors with the guest source. This also
+    -- covers an error raised inside a metamethod, which runs in its own
+    -- interpreted stack.
+    do
+        local chunk = assert(t.custom([[
+local function make()
+    local a = setmetatable({}, { __newindex = function()
+        error("inside mm")
+    end })
+    return function()
+        a.k = 1
+    end
+end
+return make()
+]], t.env, { sourceName = "hostcall.lua" }))
+        local f = chunk()
+        local ok, err = pcall(f)
+        t:check(not ok and type(err) == "string" and
+            err:find("hostcall.lua:3:", 1, true) ~= nil,
+            "host-called closure keeps the metamethod line: " .. tostring(err))
+        t:check(not ok and type(err) == "string" and
+            err:find("inside mm", 1, true) ~= nil,
+            "host-called closure keeps the metamethod message: " .. tostring(err))
+        t:check(not ok and type(err) == "string" and
+            err:find("custom_loadstring_full", 1, true) == nil,
+            "host-called closure must not leak host paths: " .. tostring(err))
+    end
+
+    do
+        local chunk = assert(t.custom([[
+return function()
+    return missing_name()
+end
+]], t.env, { sourceName = "hostnil.lua" }))
+        local f = chunk()
+        local ok, err = pcall(f)
+        t:check(not ok and type(err) == "string" and
+            err:find("missing_name", 1, true) ~= nil and
+            err:find("nil value", 1, true) ~= nil,
+            "host-called nil call keeps the callee name: " .. tostring(err))
+        t:check(not ok and type(err) == "string" and
+            err:find("hostnil.lua:2:", 1, true) ~= nil,
+            "host-called nil call keeps the guest line: " .. tostring(err))
+    end
 end

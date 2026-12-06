@@ -150,4 +150,65 @@ return f(1, 2, 3)
 local function f(...) return 99, ... end
 return f(1, 2, 3)
 ]], P(99, 1, 2, 3))
+
+    -- Short straight-line calls run without a frame. A guard failure must
+    -- fall back before committing deferred upvalue/field writes.
+    t:compare([[
+local n = 0
+local function make() return function(x) n = n + x return n end end
+local f = make()
+local a = f(2)
+local b = f(3)
+return a, b, n
+]])
+    t:compare([[
+local n = 0
+local function make() return function(x) n = n + 1 return n + x end end
+local f = make()
+local ok = pcall(f, "x")
+return tostring(ok), n
+]])
+    t:compare([[
+local t = setmetatable({}, {
+    __index = function() return 1 end,
+    __newindex = function(tt, k, v) rawset(tt, k, v) end,
+})
+local function make() return function(x) t.n = t.n + x return t.n end end
+local f = make()
+local a = f(2)
+local b = f(3)
+return a, b, t.n
+]])
+
+    -- The raw straight-line path now also covers longer bodies (up to twelve
+    -- instructions) when they contain no field reads/writes. This is the
+    -- eleven-instruction push shape with two deferred writes.
+    t:compare([[
+local stack, sp = {}, 0
+local function push(v)
+    sp = sp + 1
+    stack[sp] = v
+end
+local function call(v) push(v) end
+call(10)
+call(20)
+return sp, stack[1], stack[2]
+]])
+
+    -- Five-argument calls (CALL_X_RRN) must pass the fifth argument; a
+    -- vararg callee reads all five through `select`. The locals variant
+    -- covers register descriptors, the constants variant covers negative
+    -- constant descriptors.
+    t:compare([[
+local function sum(...)
+    local s = 0
+    for i = 1, select("#", ...) do s = s + select(i, ...) end
+    return s
+end
+local a, b, c, d, e = 1, 2, 3, 4, 5
+sumg = sum
+local function viaUpvalue() return sum(a, b, c, d, e) end
+return sum(1, 2, 3, 4, 5), viaUpvalue(), sumg(1, 2, 3, 4, 5),
+    sum(1, 2, 3, 4 + 1)
+]])
 end

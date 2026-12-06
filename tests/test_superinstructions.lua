@@ -52,8 +52,9 @@ return function(t)
             { 232, "CALL_G_RR2", "next2=function(x,y) return x+y end local a,b=1,2 local r=next2(a,b) return r" },
             { 233, "CALL_UV_S1", "local function f(n) if n<2 then return n end return f(n-1)+f(n-2) end return f(6)" },
             { 95, "CALL_SELECT_V", "local function f(...) local a = select(1, ...) return a end return f(1,2)" },
-            { 96, "PUSH_CALL_FN", "local function f(a,b,c) if a then return a+b+c end return 0 end local r = f(1,2,3) return r" },
+            { 96, "PUSH_CALL_FN", "local function f(a,b) return a,b end local x,y=1,2 local p,q=f(x,y) return p+q" },
             { 97, "ASSIGN_MUL_ADD_K", "local x=1.0 for i=1,3 do x = x * 1.5 + 0.25 end return x" },
+            { 97, "ASSIGN_MUL_ADD_K (constant left)", "local x=1 for i=1,3 do x = 3 * x + 1 end return x" },
             { 234, "TAIL_CALL_UV3", "local function loop(i,n,a) if i>n then return a end return loop(i+1,n,a+i) end return loop(1,5,0)" },
             { 235, "ACC_MUL_INDEX2_FORLOOP", "local a,b,j={1,2},{[1]={3,4},[2]={5,6}},1 local s=0 for k=1,2 do s=s+a[k]*b[k][j] end return s" },
             { 236, "ACC_INDEX2_INDEX2_FORLOOP", "local a,b,j={{1,2},{3,4}},{{5,6},{7,8}},1 local s=0 for k=1,2 do s=s+a[k][k]*b[k][j] end return s" },
@@ -71,12 +72,32 @@ return function(t)
             { 245, "FORLOOP_ADD_CELL", "local sp=2 local function g() return sp end local s=0 for i=1,3 do s=s+sp end return s,g()" },
             { 246, "ASSIGN_UV", "local sp=2 local function g() local s=1 s=s+sp return s end return g()" },
             { 247, "FORLOOP_ADD_UV", "local sp=2 local function g() local s=0 for i=1,3 do s=s+sp end return s end return g()" },
+            { 120, "FORLOOP_FAST", "local a={} for i=1,3 do a[#a+1]=i end return #a" },
+            { 120, "FORLOOP_FAST (float chain)", "local n=3 local s=0.0 for i=1,n do local x=i/n local y=x*x+0.5 s=s+y/(1.0+x) end return s" },
+            { 120, "FORLOOP_FAST (concat append)", "local t={} for i=1,3 do t[#t+1]='a'..i..'b'..i..'c' end return #t" },
+            { 248, "CALL_0", "local c={f=function() return 1 end} local s=0 s=s+c.f() return s" },
             { 98, "JMPF_CMP_FIELDS", "local a={score=1} local b={score=2} if a.score ~= b.score then return 1 end return 0" },
             { 99, "CMP_FIELDS", "local a={id=1} local b={id=2} return a.id < b.id" },
             { 100, "INDEX_ADD_OR_K", "local t={} for i=1,3 do t[i]=(t[i] or 0)+1 end return t" },
             { 101, "INDEX_OR_K", "local t={} local s=0 for i=1,3 do t[i]=(t[i] or 0)+i end return t" },
             { 104, "METHOD_PREP", "local t={m=function(self,x,y) return x+y end} local s=1 local r=t:m(s,2) return r" },
             { 121, "CALL_METHOD_RR1", "local t={m=function(self,x) return x end} local s=1 local r=t:m(s) return r" },
+            { 122, "CALL_X_RRN", "local function f(a,b,c) if a then return a+b+c end return 0 end local x,y,z=1,2,3 local r=f(x,y,z) return r" },
+            { 122, "CALL_X_RRN (4 args)", "local function f(a,b,c,d) if a then return a+b+c+d end return 0 end local x,y,z,w=1,2,3,4 local r=f(x,y,z,w) return r" },
+            { 122, "CALL_X_RRN (5 args)", "local function f(a,b,c,d,e) if a then return a+b+c+d+e end return 0 end local x,y,z,w,v=1,2,3,4,5 local r=f(x,y,z,w,v) return r" },
+            { 122, "CALL_X_RRN (computed last arg)", "local function f(a,b,c) if a then return a+b+c end return 0 end local x,y=1,2 local r=f(x,y,x+y) return r" },
+            { 122, "CALL_X_RRN (constant arg)", "local function f(a,b,c) if a then return a+b+c end return 0 end local x,y=1,2 local r=f(x,y,7) return r" },
+            { 123, "CALL_METHOD_RR2", "local t={m=function(self,x,y) if x then return x+y end return 0 end} local s=1 local r=t:m(s,s) return r" },
+            { 124, "PUSH_LOCALS2", "local function f(a,b) return a,b end local x,y=1,2 local p,q=f(x,y) return p+q" },
+            { 125, "INDEX_ADD_UV", "local u=1 local t={[2]='a'} local function f(x) return t[x+u] end return f(1)" },
+            { 125, "INDEX_ADD_UV (upvalue left)", "local u=1 local t={[2]='a'} local function f(x) return t[u+x] end return f(1)" },
+            { 126, "PUSH_ADD_UV", "local u=1 local function f(x) return x+u end return f(2)" },
+            { 126, "PUSH_ADD_UV (upvalue left)", "local u=1 local function f(x) return u+x end return f(2)" },
+            { 127, "ASSIGN_RUV", "local u=1 local function f(x) local y=x+u return y end return f(2)" },
+            { 128, "INDEX_FMA", "local x,vx,dt,i={1},{2},0.5,1 x[i]=x[i]+dt*vx[i] return x[1]" },
+            { 128, "INDEX_FMA (subtract)", "local x,vx,dt,i={1},{2},0.5,1 x[i]=x[i]-dt*vx[i] return x[1]" },
+            { 128, "INDEX_FMA (constant)", "local x,vx,i={1},{2},1 x[i]=x[i]+2*vx[i] return x[1]" },
+            { 127, "ASSIGN_RUV (upvalue left)", "local u=1 local function f(x) local y=u+x return y end return f(2)" },
             { 105, "CALL_INDEX_PREP", "local t={f=function(x) return x end} local k='f' local s=1 local r=t[k](s) return r" },
             { 106, "FIELD_ASSIGN_SELF", "local o={f=1} local function m(self,x) self.f = self.f + x end m(o,2) return o.f" },
             { 107, "ASSIGN_UV_K", "local n=0 local function f() n = n + 1 return n end f() return n" },
@@ -1136,6 +1157,112 @@ end
 return table.concat(t, ","), i, j
 ]])
 
+    -- The whole-loop form of that scan: a negative step, a non-number
+    -- element (which must raise on the guest line) and a metatable target
+    -- (which must fall back to one indexed step at a time).
+    t:compare([[
+local t = { 1, 2, 3, 9 }
+local i = 4
+while t[i] > 2 do i = i - 1 end
+return i, t[i]
+]])
+    t:compare([[
+local t = { 1, 2, nil }
+local i = 1
+local ok, err = pcall(function()
+    while t[i] < 5 do i = i + 1 end
+end)
+return i, ok, tostring(err):find("compare", 1, true) ~= nil
+]])
+    t:compare([[
+local log = {}
+local t = setmetatable({ 1, 2, 3 }, { __index = function(_, k)
+    log[#log + 1] = k
+    return k
+end })
+local i = 1
+while t[i] < 5 do i = i + 1 end
+return i, table.concat(log, ",")
+]])
+
+    -- The float-chain whole loop: the plain numeric form, a non-number
+    -- accumulator (which must fall back to the fused body so __add runs) and
+    -- a zero divisor (Lua division semantics, not an error).
+    t:compare([[
+local n = 25
+local sum = 0.0
+for i = 1, n do
+    local x = i / n
+    local y = x * x + 0.5
+    sum = sum + y / (1.0 + x)
+end
+return sum
+]])
+    t:compare([[
+local mt = {
+    __add = function(a, b)
+        local av = type(a) == "number" and a or a.v
+        return { v = av + b }
+    end,
+}
+local sum = setmetatable({ v = 0 }, mt)
+for i = 1, 7 do
+    local x = i / 7
+    local y = x * x + 0.5
+    sum = sum + y / (1.0 + x)
+end
+return sum.v
+]])
+    -- Parallel-array FMA: register/constant coefficients, subtraction,
+    -- metatable tables and metatable values all keep host semantics.
+    t:compare([[
+local x, y, z = { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 }
+local vx, vy, vz = { 0.1, 0.2, 0.3 }, { 0.4, 0.5, 0.6 }, { 0.7, 0.8, 0.9 }
+local dt = 0.25
+for i = 1, 3 do
+    x[i] = x[i] + dt * vx[i]
+    y[i] = y[i] - dt * vy[i]
+    z[i] = z[i] + 2 * vz[i]
+end
+return x[1], y[2], z[3]
+]])
+    t:compare([[
+local log = {}
+local x = setmetatable({ 1, 2, 3 }, {
+    __index = function(_, k) log[#log + 1] = "get" .. k; return k end,
+    __newindex = function(tt, k, v) rawset(tt, k, v) end,
+})
+local vx = setmetatable({ 4, 5, 6 }, {
+    __index = function(_, k) return k * 10 end,
+})
+local dt = 0.5
+for i = 1, 2 do x[i] = x[i] + dt * vx[i] end
+return x[1], x[2], table.concat(log, ",")
+]])
+
+    -- The concat-append whole loop: a fresh target, a pre-filled sequence
+    -- and a metatable target (which must keep the per-element body).
+    t:compare([[
+local out = {}
+for i = 1, 12 do
+    out[#out + 1] = '{"id":' .. i .. ',"name":"item' .. i .. '"}'
+end
+return #out, out[1], out[12]
+]])
+    t:compare([[
+local out = { "pre" }
+for i = 1, 5 do out[#out + 1] = 'a' .. i .. 'b' .. i .. 'c' end
+return #out, out[1], out[6]
+]])
+    t:compare([[
+local seen = {}
+local out = setmetatable({}, {
+    __newindex = function(t, k, v) seen[k] = true; rawset(t, k, v) end,
+})
+for i = 1, 3 do out[#out + 1] = 'x' .. i .. 'y' .. i .. 'z' end
+return #out, out[1], seen[1] ~= nil
+]])
+
     -- Leaf inlining of closures that capture a caller local. The upvalue is
     -- the caller's cell, so the inlined body must read and write the same cell
     -- that every other closure sees.
@@ -1762,6 +1889,39 @@ return #log, table.concat(log, ",")
             t.env, { maxInstructions = 1000 }))
         t:check(not pcall(f), "maxInstructions must abort a whole-loop fast path")
     end
+
+    -- Collatz parity back-edge: the remaining iterations run in one host loop.
+    do
+        local before = t.api and t.api.collatz_hits() or 0
+        t:expect([[
+local function steps(n)
+    local s = 0
+    while n ~= 1 do
+        if n % 2 == 0 then n = n / 2 else n = n * 3 + 1 end
+        s = s + 1
+    end
+    return s
+end
+return steps(27), steps(1)
+]], P(111, 0))
+        if t.api then
+            t:check(t.api.collatz_hits() > before,
+                "Collatz host loop did not fire")
+        end
+    end
+
+    -- Non-numeric input keeps the ordinary body and its error.
+    t:runtime_error([[
+local function steps(n)
+    local s = 0
+    while n ~= 1 do
+        if n % 2 == 0 then n = n / 2 else n = n * 3 + 1 end
+        s = s + 1
+    end
+    return s
+end
+return steps("x")
+]])
 
     -- The opt-in compile cache shares prototypes, not environments.
     do

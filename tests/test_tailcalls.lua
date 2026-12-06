@@ -171,4 +171,61 @@ local function f() return g() end
 local a = f()
 return a
 ]], P(1))
+
+    -- Three-parameter self tail recursion with an entry compare is the
+    -- shape the host tail-loop path recognizes.
+    do
+        local before = t.api and t.api.tail_loop_hits() or 0
+        local chunk, cerr = t.custom([[
+local function loop(i, n, acc)
+    if i > n then return acc end
+    return loop(i + 1, n, acc + i)
+end
+return loop(1, 10000, 0)
+]], {}, { maxCallDepth = 10, maxInstructions = 1000000 })
+        t:check(chunk ~= nil, "tail-loop compile: " .. tostring(cerr))
+        if chunk then
+            local ok, value = pcall(chunk)
+            t:check(ok and value == 50005000,
+                "tail-loop result: " .. tostring(value))
+            if t.api then
+                t:check(t.api.tail_loop_hits() > before,
+                    "tail-loop host path did not fire")
+            end
+        end
+    end
+
+    -- The same shape with an equality exit exercises the EQ comparator.
+    t:expect([[
+local function loop(i, n, acc)
+    if i == n then return acc end
+    return loop(i + 1, n, acc + i)
+end
+return loop(1, 10000, 0)
+]], P(49995000))
+
+    -- Non-number arguments must fall back to the ordinary tail-call path.
+    t:runtime_error([[
+local function loop(i, n, acc)
+    if i > n then return acc end
+    return loop(i + 1, n, acc + i)
+end
+return loop("x", 10, 0)
+]])
+
+    -- A tight instruction budget still stops the host loop.
+    do
+        local chunk, cerr = t.custom([[
+local function loop(i, n, acc)
+    if i > n then return acc end
+    return loop(i + 1, n, acc + i)
+end
+return loop(1, 10000, 0)
+]], {}, { maxInstructions = 100 })
+        t:check(chunk ~= nil, "tail-loop budget compile: " .. tostring(cerr))
+        if chunk then
+            local ok = pcall(chunk)
+            t:check(not ok, "tail-loop budget should trip")
+        end
+    end
 end
