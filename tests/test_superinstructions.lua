@@ -2583,6 +2583,101 @@ end
 return f(10)]])
     end
 
+    -- Tree tiers: the allocation-heavy `make(d)` and the walk `count(t)`
+    -- recursion each run the whole subtree as host code; the trees stay
+    -- ordinary tables.
+    do
+        local before = t.api and t.api.tree_hits() or 0
+        t:compare([[local function make(d)
+    if d == 0 then return { l = nil, r = nil } end
+    return { l = make(d - 1), r = make(d - 1) }
+end
+local function count(t)
+    if not t then return 0 end
+    return 1 + count(t.l) + count(t.r)
+end
+local total = 0
+for i = 1, 3 do total = total + count(make(8)) end
+return total, count(make(10)), count(nil), count(false)]])
+        -- The whole tree is returned, so the shape is compared node by node.
+        t:compare([[local function make(d)
+    if d == 0 then return { l = nil, r = nil } end
+    return { l = make(d - 1), r = make(d - 1) }
+end
+return make(3)]])
+        -- Nodes are fresh tables and leaves carry no fields at all.
+        t:compare([[local function make(d)
+    if d == 0 then return { l = nil, r = nil } end
+    return { l = make(d - 1), r = make(d - 1) }
+end
+local t = make(6)
+local leaf = t.l.l.l.l.l.l
+local n = 0
+for _ in pairs(leaf) do n = n + 1 end
+return t.l == t.r, t.l.l == t.r.l, leaf.l, leaf.r, n]])
+        -- Tables with a metatable (where `t.l` may come from __index) and
+        -- false fields keep the ordinary walk.
+        t:compare([[local function count(t)
+    if not t then return 0 end
+    return 1 + count(t.l) + count(t.r)
+end
+local mt = { __index = function() return { l = nil, r = nil } end }
+return count(setmetatable({}, mt)), count({ l = false, r = false }),
+    count({ l = { l = false } }) ]])
+        -- A non-table node keeps the guest error.
+        t:compare([[local function count(t)
+    if not t then return 0 end
+    return 1 + count(t.l) + count(t.r)
+end
+local ok, err = pcall(count, 42)
+return ok, type(err), type(err) == "string" and
+    err:find("index", 1, true) ~= nil]])
+        -- A non-numeric depth keeps the guest arithmetic error.
+        t:compare([[local function make(d)
+    if d == 0 then return { l = nil, r = nil } end
+    return { l = make(d - 1), r = make(d - 1) }
+end
+local ok, err = pcall(make, "x")
+return ok, type(err) == "string" and err:find("arithmetic", 1, true) ~= nil]])
+        -- A self-recursive function that shadows the name is not the tier.
+        t:compare([[local function make(d)
+    if d == 0 then return { l = nil, r = nil } end
+    return { l = make(d - 1), r = make(d - 1) }
+end
+local g = make
+make = function() return 1 end
+local tree = g(4)
+return tree.l.l ~= nil, type(g(4))]])
+        -- The depth limit and the instruction budget still apply.
+        local chunk, cerr = t.custom([[local function make(d)
+    if d == 0 then return { l = nil, r = nil } end
+    return { l = make(d - 1), r = make(d - 1) }
+end
+return make(6)]], {}, { maxCallDepth = 4 })
+        t:check(chunk ~= nil, "tree depth compile: " .. tostring(cerr))
+        if chunk then
+            local ok, err = pcall(chunk)
+            t:check(not ok and
+                tostring(err):find("stack overflow", 1, true) ~= nil,
+                "tree depth limit: " .. tostring(ok) .. " " .. tostring(err))
+        end
+        local chunk2, cerr2 = t.custom([[local function make(d)
+    if d == 0 then return { l = nil, r = nil } end
+    return { l = make(d - 1), r = make(d - 1) }
+end
+return make(12)]], {}, { maxInstructions = 1000 })
+        t:check(chunk2 ~= nil, "tree budget compile: " .. tostring(cerr2))
+        if chunk2 then
+            local ok, err = pcall(chunk2)
+            t:check(not ok and
+                tostring(err):find("instruction limit", 1, true) ~= nil,
+                "tree budget: " .. tostring(ok) .. " " .. tostring(err))
+        end
+        if t.api then
+            t:check(t.api.tree_hits() > before, "tree tier did not fire")
+        end
+    end
+
     -- `acc = acc + <table>.<field>(<loop var>)` with a plain host function.
     do
         local before = t.api and t.api.chain_hits() or 0

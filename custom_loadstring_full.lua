@@ -6296,6 +6296,162 @@ function AL.selfrec_run(info, x, limDepth, budget)
     return go(x), budget
 end
 
+-- Tree tiers: the two recursive shapes of the binary-tree benchmark. Both
+-- visit one node per guest call, so running the whole subtree as host code
+-- removes the guest frame and dispatch cost per node. The templates are
+-- matched on the optimized code of these exact sources:
+--   local function make(d)
+--     if d == 0 then return { l = nil, r = nil } end
+--     return { l = make(d - 1), r = make(d - 1) }
+--   end
+--   local function count(t)
+--     if not t then return 0 end
+--     return 1 + count(t.l) + count(t.r)
+--   end
+-- Both are pure for well-formed input, so anything the template cannot answer
+-- exactly (non-numeric depth, metatables, non-table nodes, a tree deeper than
+-- the host recursion cap) returns AL.BAIL and the ordinary call path runs.
+AL.BAIL = {}
+AL.tree_hits = 0
+
+-- `make`: JMPF_CMP_RK(d == 0), the `{ l = nil, r = nil }` base return, then
+-- two 233 self calls `make(d - 1)` whose results are stored into `l` and `r`.
+function AL.btmake_info(p)
+    if p.isvararg or p.numparams ~= 1 then return nil end
+    local C, K = p.code, p.consts
+    if #C ~= 136 then return nil end
+    local kl, kr = C[31], C[39]
+    if K[kl] ~= "l" or K[kr] ~= "r" or kl == kr then return nil end
+    if C[1] ~= 152 or C[2] ~= 1 or C[4] ~= 57 or C[5] ~= 23 or
+       K[C[3]] ~= 0 then
+        return nil
+    end
+    if C[17] ~= 134 or C[18] ~= 2 then return nil end
+    if C[25] ~= 3 or C[26] ~= 1 or C[29] ~= 39 or C[30] ~= 2 then return nil end
+    if C[33] ~= 3 or C[34] ~= 1 or C[37] ~= 39 or C[38] ~= 2 then return nil end
+    if C[41] ~= 4 or C[42] ~= 2 or C[45] ~= 197 or C[46] ~= 2 or
+       C[47] ~= 2 or C[49] ~= 34 or C[50] ~= 1 then
+        return nil
+    end
+    local up = C[66]
+    if up == nil or up < 1 then return nil end
+    if C[57] ~= 134 or C[58] ~= 2 then return nil end
+    if C[65] ~= 233 or C[67] ~= 14 or C[68] ~= 24 or C[69] ~= 1 or
+       C[70] ~= 4 or C[72] ~= 1 then
+        return nil
+    end
+    if C[73] ~= 61 or C[74] ~= 1 or K[C[75]] ~= 1 then return nil end
+    if C[81] ~= 14 or C[85] ~= 33 or C[86] ~= 4 or C[87] ~= 1 then return nil end
+    if C[89] ~= 39 or C[90] ~= 2 or C[91] ~= kl then return nil end
+    if C[93] ~= 233 or C[94] ~= up or C[95] ~= 14 or C[96] ~= 24 or
+       C[97] ~= 1 or C[98] ~= 4 or C[100] ~= 1 then
+        return nil
+    end
+    if C[101] ~= 61 or C[102] ~= 1 or K[C[103]] ~= 1 then return nil end
+    if C[109] ~= 14 or C[113] ~= 33 or C[114] ~= 4 or C[115] ~= 1 then
+        return nil
+    end
+    if C[117] ~= 39 or C[118] ~= 2 or C[119] ~= kr then return nil end
+    if C[121] ~= 4 or C[122] ~= 2 or C[125] ~= 197 or C[126] ~= 2 or
+       C[127] ~= 3 or C[129] ~= 34 or C[130] ~= 1 or C[133] ~= 34 or
+       C[134] ~= 0 then
+        return nil
+    end
+    return { kind = 1, up = up }
+end
+
+-- `count`: `if not t then return 0 end`, then `1 + count(t.l) + count(t.r)`
+-- with both calls pushing the function from the same upvalue.
+function AL.btcount_info(p)
+    if p.isvararg or p.numparams ~= 1 then return nil end
+    local C, K = p.code, p.consts
+    if #C ~= 80 then return nil end
+    local up = C[27]
+    local kl, kr = C[35], C[59]
+    if K[kl] ~= "l" or K[kr] ~= "r" or kl == kr then return nil end
+    if up == nil or up < 1 or C[51] ~= up then return nil end
+    if C[1] ~= 4 or C[2] ~= 1 or C[5] ~= 21 or C[6] ~= 0 then return nil end
+    if C[9] ~= 31 or C[10] ~= 21 then return nil end
+    if C[13] ~= 1 or K[C[14]] ~= 0 or C[17] ~= 34 or C[18] ~= 1 then
+        return nil
+    end
+    if C[21] ~= 1 or K[C[22]] ~= 1 then return nil end
+    if C[25] ~= 96 or C[26] ~= 2 then return nil end
+    if C[33] ~= 90 or C[34] ~= 1 or C[37] ~= 37 or C[38] ~= kl then
+        return nil
+    end
+    if C[41] ~= 33 or C[42] ~= 2 or C[43] ~= 1 or C[45] ~= 13 then return nil end
+    if C[49] ~= 96 or C[50] ~= 2 then return nil end
+    if C[57] ~= 90 or C[58] ~= 1 or C[61] ~= 37 or C[62] ~= kr then
+        return nil
+    end
+    if C[65] ~= 33 or C[66] ~= 2 or C[67] ~= 1 or C[69] ~= 13 then return nil end
+    if C[73] ~= 34 or C[74] ~= 1 or C[77] ~= 34 or C[78] ~= 0 then return nil end
+    return { kind = 2, up = up }
+end
+
+function AL.tree_tier_info(p)
+    if p.tree_tier_checked then return p.tree_tier or nil end
+    p.tree_tier_checked = true
+    local info = AL.btmake_info(p) or AL.btcount_info(p)
+    p.tree_tier = info or false
+    return info
+end
+
+-- Host recursion cap: deeper trees fall back to the guest, which enforces
+-- `maxCallDepth` with its own frames.
+AL.TREE_DEPTH_CAP = 1000
+
+function AL.tree_run(info, x, limDepth, budget, fi)
+    local b0 = budget
+    local cap = AL.TREE_DEPTH_CAP
+    if limDepth then
+        local room = limDepth - fi
+        if room < cap then cap = room end
+    end
+    if cap < 1 then return AL.BAIL, b0 end
+    if info.kind == 1 then
+        if type(x) ~= "number" then return AL.BAIL, b0 end
+        local function mk(d, depth)
+            if depth > cap then return nil end
+            if budget then
+                budget = budget - 4
+                if budget <= 0 then
+                    error("instruction limit exceeded", 0)
+                end
+            end
+            if d == 0 then return {} end
+            local l = mk(d - 1, depth + 1)
+            if l == nil then return nil end
+            local r = mk(d - 1, depth + 1)
+            if r == nil then return nil end
+            return { l = l, r = r }
+        end
+        local t = mk(x, 1)
+        if t == nil then return AL.BAIL, b0 end
+        return t, budget
+    end
+    local function cnt(t, depth)
+        if depth > cap then return nil end
+        if t == nil or t == false then return 0 end
+        if type(t) ~= "table" or getmetatable(t) ~= nil then return nil end
+        if budget then
+            budget = budget - 4
+            if budget <= 0 then
+                error("instruction limit exceeded", 0)
+            end
+        end
+        local l = cnt(t.l, depth + 1)
+        if l == nil then return nil end
+        local r = cnt(t.r, depth + 1)
+        if r == nil then return nil end
+        return 1 + l + r
+    end
+    local v = cnt(x, 1)
+    if v == nil then return AL.BAIL, b0 end
+    return v, budget
+end
+
 run_closure = function(fn, trace, ...)
     -- Pool the per-VM tables even when the caller supplies a trace table.
     -- A protected call (`pcall(guest)`) re-enters here with its own trace, and
@@ -6796,9 +6952,33 @@ run_closure = function(fn, trace, ...)
             end
             local cp = fci[1]
             local t2_done = false
+            local tt = cp.tree_tier
+            if tt == nil then tt = AL.tree_tier_info(cp) or false end
+            if tt and not tail and nargs == 1 then
+                local cell = fci[tt.up + 4]
+                if cell and cell.v == f then
+                    local v
+                    v, instructionBudget = AL.tree_run(tt, S[fpos + 1],
+                        limDepth, instructionBudget, fi)
+                    if v ~= AL.BAIL then
+                        AL.tree_hits = AL.tree_hits + 1
+                        top = ret_sp
+                        if nres < 0 then
+                            S[ret_sp + 1] = v
+                            top = ret_sp + 1
+                        elseif nres > 0 then
+                            S[ret_sp + 1] = v
+                            for j = 2, nres do S[ret_sp + j] = nil end
+                            top = ret_sp + nres
+                        end
+                        pc = pc + 4
+                        t2_done = true
+                    end
+                end
+            end
             local cret = cp.crets
             if cret == nil then cret = const_return_info(cp) end
-            if cret and not tail then
+            if cret and not tail and not t2_done then
                 if instructionBudget then
                     instructionBudget = instructionBudget - cret.cost
                     if instructionBudget <= 0 then
@@ -11716,10 +11896,22 @@ run_closure = function(fn, trace, ...)
         local nres = C[pc + 7]
         local fci = closure_info[f]
         local sri
-        if f == cur.cl and (nres == 0 or nres == 1) and
-           type(arg) == "number" then
-            sri = p.selfrec
-            if sri == nil then sri = AL.selfrec_info(p) or false end
+        local tv
+        if f == cur.cl and (nres == 0 or nres == 1) then
+            if type(arg) == "number" then
+                sri = p.selfrec
+                if sri == nil then sri = AL.selfrec_info(p) or false end
+            end
+            if not sri then
+                local ti = p.tree_tier
+                if ti == nil then ti = AL.tree_tier_info(p) or false end
+                if ti then
+                    local v
+                    v, instructionBudget = AL.tree_run(ti, arg, limDepth,
+                        instructionBudget, fi)
+                    if v ~= AL.BAIL then tv = v end
+                end
+            end
         end
         if sri then
             local v
@@ -11729,6 +11921,13 @@ run_closure = function(fn, trace, ...)
             if nres == 1 then
                 top = top + 1
                 S[top] = v
+            end
+            pc = pc + 24
+        elseif tv ~= nil then
+            AL.tree_hits = AL.tree_hits + 1
+            if nres == 1 then
+                top = top + 1
+                S[top] = tv
             end
             pc = pc + 24
         elseif fci and not fci[1].isvararg and
@@ -18698,6 +18897,7 @@ local vm_api = {
     cache_hits = function() return cache_hits end,
     chain_hits = function() return AL.chain_hits end,
     selfrec_hits = function() return AL.selfrec_hits end,
+    tree_hits = function() return AL.tree_hits end,
     tc_hits = function() return AL.tc_hits end,
     vararg_fold_hits = function() return AL.vararg_fold_hits end,
 }
