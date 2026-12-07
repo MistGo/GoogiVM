@@ -6244,6 +6244,58 @@ function AL.chain_run(ci, S, base, r, varreg, idx, step, limit, budget, trace, p
     S[varreg] = last
     return true, pc + 4, budget
 end
+-- Self-recursion tier: a proto whose whole body is
+--   if x < B then return x end
+--   return f(x - c1) + f(x - c2)
+-- (`f` being the closure itself) can be evaluated as host arithmetic over the
+-- same recurrence, with no guest frames. Matched on the optimized code:
+-- 152 (fused `x < B`, false -> 25), the base return at 17/21, two 233 calls
+-- at 25 and 49, ADD at 73, return at 77.
+AL.selfrec_hits = 0
+
+function AL.selfrec_info(p)
+    if p.selfrec_checked then return p.selfrec or nil end
+    p.selfrec_checked = true
+    p.selfrec = false
+    if p.isvararg or p.numparams ~= 1 then return nil end
+    local C, K = p.code, p.consts
+    if #C < 80 then return nil end
+    if C[1] ~= 152 or C[2] ~= 1 or C[4] ~= 25 then return nil end
+    if C[17] ~= 4 or C[18] ~= 1 or C[21] ~= 34 or C[22] ~= 1 then return nil end
+    if C[25] ~= 233 or C[27] ~= 14 or C[34] ~= 1 then return nil end
+    if C[49] ~= 233 or C[51] ~= 14 or C[58] ~= 1 then return nil end
+    if C[26] ~= C[50] then return nil end
+    if C[73] ~= 13 or C[77] ~= 34 or C[78] ~= 1 then return nil end
+    local B = K[C[3]]
+    local c1 = K[C[35]]
+    local c2 = K[C[59]]
+    if type(B) ~= "number" or type(c1) ~= "number" or
+       type(c2) ~= "number" then
+        return nil
+    end
+    local info = { base = B, c1 = c1, c2 = c2, up = C[26] }
+    p.selfrec = info
+    return info
+end
+
+function AL.selfrec_run(info, x, limDepth, budget)
+    if limDepth and x > limDepth then
+        error("stack overflow", 0)
+    end
+    local base, c1, c2 = info.base, info.c1, info.c2
+    local function go(n)
+        if budget then
+            budget = budget - 1
+            if budget <= 0 then
+                error("instruction limit exceeded", 0)
+            end
+        end
+        if n < base then return n end
+        return go(n - c1) + go(n - c2)
+    end
+    return go(x), budget
+end
+
 run_closure = function(fn, trace, ...)
     -- Pool the per-VM tables even when the caller supplies a trace table.
     -- A protected call (`pcall(guest)`) re-enters here with its own trace, and
@@ -11663,7 +11715,23 @@ run_closure = function(fn, trace, ...)
         local f = U[C[pc + 1] + 4].v
         local nres = C[pc + 7]
         local fci = closure_info[f]
-        if fci and not fci[1].isvararg and
+        local sri
+        if f == cur.cl and (nres == 0 or nres == 1) and
+           type(arg) == "number" then
+            sri = p.selfrec
+            if sri == nil then sri = AL.selfrec_info(p) or false end
+        end
+        if sri then
+            local v
+            v, instructionBudget = AL.selfrec_run(sri, arg, limDepth,
+                instructionBudget)
+            AL.selfrec_hits = AL.selfrec_hits + 1
+            if nres == 1 then
+                top = top + 1
+                S[top] = v
+            end
+            pc = pc + 24
+        elseif fci and not fci[1].isvararg and
            (not limDepth or fi < limDepth) then
             local cp = fci[1]
             local fpos = top + 1
@@ -18608,6 +18676,7 @@ local vm_api = {
     assign_loop_hits = function() return assign_loop_hits end,
     cache_hits = function() return cache_hits end,
     chain_hits = function() return AL.chain_hits end,
+    selfrec_hits = function() return AL.selfrec_hits end,
     tc_hits = function() return AL.tc_hits end,
     vararg_fold_hits = function() return AL.vararg_fold_hits end,
 }

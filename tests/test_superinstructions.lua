@@ -2547,6 +2547,42 @@ return t.x]])
 return sum({ x = 5, y = 6 }) + sum({ x = 7, y = 8 }) ]])
     end
 
+    -- Self-recursion tier: `if x < B then return x end
+    -- return f(x - c1) + f(x - c2)` runs the whole tree as host arithmetic.
+    do
+        t:compare([[local function fib(x)
+    if x < 2 then return x end
+    return fib(x - 1) + fib(x - 2)
+end
+local out = {}
+for i = 0, 15 do out[#out + 1] = fib(i) end
+return table.concat(out, ",") ]])
+        -- Different base and steps are part of the template match.
+        t:compare([[local function f(x)
+    if x < 3 then return x * 10 end
+    return f(x - 1) + f(x - 2)
+end
+return f(0), f(1), f(2), f(5), f(10)]])
+        -- A non-numeric argument keeps the ordinary body and its error.
+        t:compare([[local function fib(x)
+    if x < 2 then return x end
+    return fib(x - 1) + fib(x - 2)
+end
+local ok, err = pcall(fib, "x")
+return ok, type(err) == "string" and err:find("compare", 1, true) ~= nil]])
+        -- A function with the same shape but a non-self call must not use the
+        -- tier, and must stay correct.
+        t:compare([[local function g(x)
+    if x < 2 then return x end
+    return x - 1
+end
+local function f(x)
+    if x < 2 then return x end
+    return g(x - 1) + g(x - 2)
+end
+return f(10)]])
+    end
+
     -- `acc = acc + <table>.<field>(<loop var>)` with a plain host function.
     do
         local before = t.api and t.api.chain_hits() or 0
