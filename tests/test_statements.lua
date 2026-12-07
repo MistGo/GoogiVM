@@ -282,7 +282,7 @@ end
         { 1, 2, 3, 4 }, 3, false)
     ipairs_case("ipairs two statements",
         "local s,c=0,0; for i,v in ipairs(t) do s=s+v; c=c+1 end; return s",
-        { 1, 2, 3 }, 6, false)
+        { 1, 2, 3 }, 6, true)
 
     -- __index is still called in source order by the whole-loop path.
     local order = {}

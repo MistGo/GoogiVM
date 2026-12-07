@@ -7,7 +7,10 @@
 -- (for example # on tables with holes) follow the Lua host.
 
 local H = dofile("tests/helpers.lua")
-local custom_loadstring, vm_api = dofile("custom_loadstring_full.lua")
+-- GVM_TEST_VM lets an experimental copy of the VM be tested without replacing
+-- the product file (same override the benchmark runner uses).
+local custom_loadstring, vm_api =
+    dofile(os.getenv("GVM_TEST_VM") or "custom_loadstring_full.lua")
 
 local modules = {
     "test_lexer",

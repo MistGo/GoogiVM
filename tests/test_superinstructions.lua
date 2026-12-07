@@ -506,6 +506,81 @@ local function captured() return a end
 return r, captured()
 ]], P(10, 10))
 
+    -- Branchy leaf inlining: `if cond then return <expr> else return <expr> end`
+    -- is expanded with remapped jumps, so the caller has no CALLD.
+    do
+        local chunk = assert(t.custom([=[
+local function f(x)
+    if x % 2 == 0 then
+        return x / 2
+    else
+        return x * 3 + 1
+    end
+end
+return function(n)
+    local s = 0
+    for i = 1, n do s = s + f(i) end
+    return s
+end
+]=], t.env))
+        local f = chunk()
+        t:check(f(100) == 8825, "branchy inlined leaf result")
+        local code = assert(t.api.prototype(f)).code
+        local has_calld, has_jmp = false, false
+        for pc = 1, #code, 4 do
+            if code[pc] == 33 then has_calld = true end
+            if code[pc] == 31 or code[pc] == 32 then has_jmp = true end
+        end
+        t:check(not has_calld, "branchy leaf must be inlined")
+        t:check(has_jmp, "branchy inline must keep its remapped jumps")
+    end
+
+    -- Comparison-only branch condition and a constant arm.
+    t:expect([[
+local function f(x)
+    if x > 0 then return x * 2 else return 7 end
+end
+local s = 0
+for i = 1, 10 do s = s + f(i - 5) end
+return s
+]], P((function()
+        local s = 0
+        for i = 1, 10 do local x = i - 5; s = s + (x > 0 and x * 2 or 7) end
+        return s
+    end)()))
+
+    -- The inlined arm keeps the callee line in the traceback.
+    do
+        local chunk = assert(t.custom([=[
+local function f(x)
+    if x then
+        return x * 2
+    else
+        return x - 1
+    end
+end
+return f
+]=], {}))
+        local f = chunk()
+        local ok, err = pcall(f, true)
+        t:check(not ok and tostring(err):find(":3:", 1, true) ~= nil,
+            "inlined arm must report the callee line")
+    end
+
+    -- A metamethod reached from an inlined arm runs once.
+    t:expect([[
+local log = {}
+local mt = { __mul = function(a, b)
+    log[#log + 1] = "mul"
+    return 5
+end }
+local function f(x)
+    if x then return x * 2 else return x end
+end
+local r = f(setmetatable({}, mt))
+return r, #log
+]], P(5, 1))
+
     -- Indexed read immediately followed by a two-argument upvalue call.
     t:expect([[
 local v = {10, 20, 30}
@@ -1923,6 +1998,604 @@ end
 return steps("x")
 ]])
 
+    -- Branchy parity numeric-for: `if i%k==c then acc=acc op1 i else acc=acc op2 i end`
+    -- runs the remaining iterations in one host loop.
+    do
+        local before = t.api and t.api.numeric_fast_hits() or 0
+        local chain_before = t.api and t.api.chain_hits() or 0
+        t:expect([[
+local s = 0
+for i = 1, 100 do
+    if i % 2 == 0 then s = s + i else s = s - i end
+end
+return s
+]], P(50))
+        if t.api then
+            -- Either host loop is valid: the chain takes parity if/else bodies
+            -- now, and branchy_parity keeps shapes the chain does not cover.
+            t:check(t.api.numeric_fast_hits() > before or
+                t.api.chain_hits() > chain_before,
+                "branchy parity host loop did not fire")
+        end
+    end
+
+    -- Variant: different modulus and operators (mul/add).
+    t:expect([[
+local s = 1
+for i = 1, 20 do
+    if i % 3 == 1 then s = s * i else s = s + i end
+end
+return s
+]], P((function() local s=1 for i=1,20 do if i%3==1 then s=s*i else s=s+i end end return s end)()))
+
+    -- Negative step.
+    t:expect([[
+local s = 0
+for i = 50, 1, -1 do
+    if i % 2 == 0 then s = s + i else s = s - i end
+end
+return s
+]], P((function() local s=0 for i=50,1,-1 do if i%2==0 then s=s+i else s=s-i end end return s end)()))
+
+    -- Budget limit still trips inside the branchy host loop.
+    do
+        local f = assert(t.custom([[
+local s = 0
+for i = 1, 1000000 do
+    if i % 2 == 0 then s = s + i else s = s - i end
+end
+return s
+]], t.env, { maxInstructions = 50 }))
+        t:check(not pcall(f), "maxInstructions must abort branchy parity host loop")
+    end
+
+    -- `i = i + step; acc = acc + i` while/repeat loops run to completion in one
+    -- host loop (the body is ASSIGN_RK_THEN_RR, or ASSIGN_RK + ASSIGN_RR for
+    -- subtraction).
+    do
+        local before = t.api and t.api.loop221_hits() or 0
+        t:expect([[local s = 0
+local i = 0
+while i < 100000 do
+    i = i + 1
+    s = s + i
+end
+return s]], P(5000050000))
+        t:expect([[local s = 0
+local i = 0
+repeat
+    i = i + 1
+    s = s + i
+until i >= 100000
+return s]], P(5000050000))
+        if t.api then
+            t:check(t.api.loop221_hits() >= before + 2,
+                "while/repeat host loop did not fire")
+        end
+    end
+
+    do
+        local before = t.api and t.api.loop221_hits() or 0
+        t:expect("local i = 0 while i < 100000 do i = i + 1 end return i",
+            P(100000))
+        t:expect("local i = 0 repeat i = i + 1 until i >= 100000 return i",
+            P(100000))
+        t:expect("local i = 10 while i > 0 do i = i - 1 end return i", P(0))
+        t:expect("local i = 10 repeat i = i - 1 until i <= 0 return i", P(0))
+        if t.api then
+            t:check(t.api.loop221_hits() >= before + 4,
+                "single-assignment while/repeat host loop did not fire")
+        end
+    end
+
+    do
+        local before = t.api and t.api.loop221_hits() or 0
+        t:expect([[local s = 0
+local i = 10
+while i > 0 do
+    i = i - 1
+    s = s + i
+end
+return s]], P(45))
+        t:expect([[local s = 0
+local i = 10
+repeat
+    i = i - 1
+    s = s - i
+until i <= 0
+return s]], P(-45))
+        if t.api then
+            t:check(t.api.loop221_hits() >= before + 2,
+                "negative-step while/repeat host loop did not fire")
+        end
+    end
+
+    -- Non-numeric accumulator falls back to the ordinary body and its error.
+    do
+        local before = t.api and t.api.loop221_hits() or 0
+        local f = assert(t.custom([[
+local s = "x"
+local i = 0
+while i < 3 do
+    i = i + 1
+    s = s + i
+end
+return s
+]], t.env))
+        local ok, err = pcall(f)
+        t:check(not ok and tostring(err):find(":%d+:", 1) ~= nil,
+            "non-number body must use the ordinary error path")
+        if t.api then
+            t:check(t.api.loop221_hits() == before,
+                "non-number body must not take the host loop")
+        end
+    end
+
+    -- A local limit uses a different opcode and keeps the ordinary loop.
+    t:expect([[local s = 0
+local i = 0
+local n = 100000
+while i < n do
+    i = i + 1
+    s = s + i
+end
+return s]], P(5000050000))
+
+    -- Budget still trips inside the host loop.
+    do
+        local f = assert(t.custom([[local s = 0
+local i = 0
+while i < 1000000 do
+    i = i + 1
+    s = s + i
+end
+return s]], t.env, { maxInstructions = 50 }))
+        t:check(not pcall(f), "maxInstructions must abort the host loop")
+    end
+
+    -- A fused two-assignment body outside a loop must not run the runner.
+    do
+        local before = t.api and t.api.loop221_hits() or 0
+        t:expect([[local x = 1
+local y = 2
+x = x + 3
+y = y + x
+return x, y]], P(4, 6))
+        if t.api then
+            t:check(t.api.loop221_hits() == before,
+                "straight-line fused body must not enter the loop runner")
+        end
+    end
+
+    -- A branchy call inlined into a numeric-for body leaves a branchy value
+    -- expression; the whole loop then runs in one host loop.
+    do
+        local before = t.api and t.api.expr_loop_hits() or 0
+        t:expect([[local function f(x)
+    if x % 2 == 0 then return x / 2 else return x * 3 + 1 end
+end
+local s = 0
+for i = 1, 100 do s = s + f(i) end
+return s]], P(8825))
+        if t.api then
+            t:check(t.api.expr_loop_hits() > before,
+                "inlined branchy expression host loop did not fire")
+        end
+    end
+
+    do
+        local before = t.api and t.api.expr_loop_hits() or 0
+        t:expect([[local function f(x)
+    if x > 50 then return x * 2 else return x - 1 end
+end
+local s = 0
+for i = 1, 100 do s = s + f(i) end
+return s]], P((function()
+            local s = 0
+            for i = 1, 100 do
+                local v = i > 50 and i * 2 or i - 1
+                s = s + v
+            end
+            return s
+        end)()))
+        if t.api then
+            t:check(t.api.expr_loop_hits() > before,
+                "comparison branchy expression host loop did not fire")
+        end
+    end
+
+    -- Budget still trips inside the expression host loop.
+    do
+        local f = assert(t.custom([[local function f(x)
+    if x % 2 == 0 then return x / 2 else return x * 3 + 1 end
+end
+local s = 0
+for i = 1, 1000000 do s = s + f(i) end
+return s]], t.env, { maxInstructions = 50 }))
+        t:check(not pcall(f), "maxInstructions must abort the expression host loop")
+    end
+
+    -- Canonical nested numeric for (`for i ... for j = const,const,const do
+    -- acc = acc +/- const end end`) collapses the inner loop to a multiply and
+    -- runs the outer loop in host code.
+    do
+        local before = t.api and t.api.nested_loop_hits() or 0
+        t:expect([[local s = 0
+for i = 1, 100 do
+    for j = 1, 100 do s = s + 1 end
+end
+return s]], P(10000))
+        t:expect([[local s = 0
+for i = 1, 10 do
+    for j = 10, 1, -2 do s = s + 3 end
+end
+return s]], P(150))
+        t:expect([[local s = 0
+for i = 1, 10 do
+    for j = 1, 100 do s = s - 2 end
+end
+return s]], P(-2000))
+        if t.api then
+            t:check(t.api.nested_loop_hits() >= before + 3,
+                "nested host loop did not fire")
+        end
+    end
+
+    -- Float inner steps use the general (non-strength-reduced) host loop.
+    do
+        local before = t.api and t.api.nested_loop_hits() or 0
+        t:expect([[local s = 0
+for i = 1, 10 do
+    for j = 1, 10 do s = s + 0.5 end
+end
+return s]], P(50))
+        if t.api then
+            t:check(t.api.nested_loop_hits() > before,
+                "float nested host loop did not fire")
+        end
+    end
+
+    -- Budget still trips inside the nested host loop.
+    do
+        local f = assert(t.custom([[local s = 0
+for i = 1, 1000000 do
+    for j = 1, 100 do s = s + 1 end
+end
+return s]], t.env, { maxInstructions = 50 }))
+        t:check(not pcall(f), "maxInstructions must abort the nested host loop")
+    end
+
+    -- Branchy numeric-for with table-store arms runs in one host loop.
+    do
+        local before = t.api and t.api.store_loop_hits() or 0
+        t:expect([[local t = {}
+for i = 1, 100 do
+    if i % 2 == 0 then t[i] = i else t[i] = 0 end
+end
+return t[1], t[2], t[99], t[100] ]], P(0, 2, 0, 100))
+        t:expect([[local t = {}
+for i = 1, 100 do
+    if i % 2 == 0 then t[i] = i * 2 else t[i] = i + 1 end
+end
+return t[1], t[2], t[99], t[100] ]], P(2, 4, 100, 200))
+        if t.api then
+            t:check(t.api.store_loop_hits() >= before + 2,
+                "branchy table-store host loop did not fire")
+        end
+    end
+
+    do
+        local before = t.api and t.api.store_loop_hits() or 0
+        t:expect([[local t = {}
+for i = 1, 100 do
+    if i < 50 then t[i] = 1 else t[i] = 2 end
+end
+return t[1], t[49], t[50], t[100] ]], P(1, 1, 2, 2))
+        if t.api then
+            t:check(t.api.store_loop_hits() > before,
+                "comparison table-store host loop did not fire")
+        end
+    end
+
+    -- Multi-assignment generic-for bodies run in one host loop.
+    do
+        local before = t.api and t.api.whole_loop_hits() or 0
+        t:expect([[local t = {}
+for i = 1, 20 do t[i] = i end
+local s, c = 0, 0
+for k, v in pairs(t) do
+    s = s + v
+    c = c + 1
+end
+return s, c]], P(210, 20))
+        t:expect([[local t = {}
+for i = 1, 20 do t[i] = i end
+local s, c = 0, 0
+for k, v in ipairs(t) do
+    s = s + v
+    c = c + k
+end
+return s, c]], P(210, 210))
+        t:expect([[local t = {}
+for i = 1, 10 do t[i] = i end
+local a, b, c = 0, 0, 0
+for k, v in pairs(t) do
+    a = a + v
+    b = b + k
+    c = c + 1
+end
+return a, b, c]], P(55, 55, 10))
+        if t.api then
+            t:check(t.api.whole_loop_hits() >= before + 3,
+                "multi-assignment generic-for host loop did not fire")
+        end
+    end
+
+    -- Straight-line multi-assignment while/repeat bodies run in one host loop.
+    do
+        local before = t.api and t.api.assign_loop_hits() or 0
+        -- Register/register and register/constant loop conditions.
+        t:expect([[local n = 5
+local a, b = 0, 1
+while a < n do a = a + 1; b = b * 3 end
+return a, b]], P(5, 243))
+        t:expect([[local a, b = 0, 1
+while a < 5 do a = a + 1; b = b + 3 end
+return a, b]], P(5, 16))
+        t:expect([[local a, b, c = 0, 1, 1
+while a < 4 do a = a + 1; b = b + 2; c = c * 2 end
+return a, b, c]], P(4, 9, 16))
+        t:expect([[local a, b = 0, 1
+repeat a = a + 1; b = b * 3 until a >= 5
+return a, b]], P(5, 243))
+        -- Non-numeric operands keep the ordinary body.
+        t:expect([[local a, b = "x", 0
+while #a < 3 do a = a .. "y"; b = b + 1 end
+return a, b]], P("xyy", 2))
+        -- A register read by one assignment and written by another is a
+        -- dependence the runner cannot fuse; the ordinary body must stay.
+        t:expect([[local a, b = 0, 0
+while a < 5 do a = a + 1; b = a end
+return a, b]], P(5, 5))
+        if t.api then
+            t:check(t.api.assign_loop_hits() >= before + 4,
+                "multi-assignment while/repeat host loop did not fire")
+        end
+    end
+
+    -- Numeric-for bodies of two or more independent accumulators run as a
+    -- chain of pre-written closures with baked operands (IDEA 2 slice).
+    do
+        local before = t.api and t.api.chain_hits() or 0
+        t:expect([[local a, b = 0, 1
+for i = 1, 5 do a = a + i; b = b * 2 end
+return a, b]], P(15, 32))
+        t:expect([[local a, b, c = 0, 1, 100
+for i = 1, 4 do a = a + i; b = b * 2; c = c - i end
+return a, b, c]], P(10, 16, 90))
+        -- Constants and floats are baked the same way.
+        t:expect([[local a, b = 0.5, 2
+for i = 1, 3 do a = a + i * 0.5; b = b / 2 end
+return a, b]], P(3.5, 0.25))
+        -- Descending step.
+        t:expect([[local a, b = 0, 0
+for i = 5, 1, -1 do a = a + i; b = b + i end
+return a, b]], P(15, 15))
+        -- Nested loops keep a chain per back-edge pc.
+        t:expect([[local s, t = 0, 0
+for i = 1, 3 do
+    for j = 1, 3 do s = s + i; t = t + j end
+end
+return s, t]], P(18, 18))
+        -- Strings and `%` stay on the ordinary body (no numeric pre-check
+        -- guarantee), and the results must match PUC.
+        t:expect([[local a, b = "x", 0
+for i = 1, 3 do a = a .. i; b = b + 1 end
+return a, b]], P("x123", 3))
+        t:expect([[local a, b = 0, 1
+for i = 1, 10 do a = a + i; b = (b * 3) % 7 end
+return a, b]], P(55, 4))
+        -- A single accumulator must not take the chain: the fused FORLOOP
+        -- path is faster there.
+        local single = t.api and t.api.chain_hits() or 0
+        t:expect([[local s = 0
+for i = 1, 10 do s = s + i end
+return s]], P(55))
+        if t.api then
+            t:check(t.api.chain_hits() == single,
+                "single-accumulator loop must keep the fused FORLOOP path")
+            t:check(t.api.chain_hits() > before,
+                "multi-accumulator numeric-for chain did not fire")
+        end
+    end
+
+    -- Indexed stores join the chain: `a[i] = v` with independent registers.
+    do
+        local before = t.api and t.api.chain_hits() or 0
+        t:compare([[local a, b = {}, {}
+local s = 0
+for i = 1, 20 do a[i] = i; b[i] = i * 2; s = s + i end
+return a[20], b[20], s]])
+        t:compare([[local a, s = {}, 0
+for i = 1, 20 do a[i] = "v" .. i; s = s + i end
+return a[3], s]])
+        t:compare([[local a, s = {}, 0
+for i = 5, 1, -1 do a[i] = i; s = s + i end
+return a[1], s]])
+        -- A key held in a stable local is allowed; a table key works.
+        t:compare([[local a = {}
+local k = "fixed"
+local s = 0
+for i = 1, 20 do a[k] = i; s = s + i end
+return a.fixed, s]])
+        -- A metatable must keep the per-iteration store (__newindex runs).
+        t:compare([[local log = 0
+local a = setmetatable({}, { __newindex = function(t, k, v)
+    rawset(t, k, v); log = log + 1 end })
+local s = 0
+for i = 1, 5 do a[i] = i; s = s + i end
+return s, log, a[5] ]])
+        -- A nil key must raise from the ordinary store.
+        t:compare([[local a = {}
+local s = 0
+local ok, err = pcall(function()
+    for i = 1, 5 do a[nil] = i; s = s + i end
+end)
+return ok, type(err) == "string" and err:find("index is nil", 1, true) ~= nil]])
+        if t.api then
+            t:check(t.api.chain_hits() > before,
+                "store chain did not fire")
+        end
+    end
+
+    -- `if <loop var> % m == c then <ops> end` rides the chain too.
+    do
+        local before = t.api and t.api.chain_hits() or 0
+        t:compare([[local s = 0
+for i = 1, 20 do if i % 2 == 0 then s = s + i end end
+return s]])
+        t:compare([[local a, s = {}, 0
+for i = 1, 20 do if i % 3 == 0 then a[i] = i; s = s + 1 end end
+return s, a[18] ]])
+        -- A stride that never satisfies the condition still matches: the arm
+        -- simply never runs.
+        t:compare([[local s = 0
+for i = 1, 21, 2 do if i % 2 == 0 then s = s + i end end
+return s]])
+        -- if/else: two arms, both chain ops (the then-arm ends with a JMP to
+        -- the back-edge; the else-arm starts at the false target).
+        t:compare([[local s, t = 0, 0
+for i = 1, 20 do if i % 2 == 0 then s = s + i else t = t + 1 end end
+return s, t]])
+        t:compare([[local a, b = {}, {}
+for i = 1, 20 do
+    if i % 3 == 0 then a[i] = i; a[i + 1] = 0 else b[i] = i end
+end
+return a[18], b[20] ]])
+        -- Comparison conditions over the loop var and a stable register.
+        t:compare([[local s = 0
+local k = 10
+for i = 1, 20 do if i < k then s = s + i end end
+return s]])
+        t:compare([[local s, t = 0, 0
+local k = 10
+for i = 1, 20 do if i > k then s = s + i else t = t + 1 end end
+return s, t]])
+        t:compare([[local a, s = {}, 0
+local k = 10
+for i = 1, 20 do if i == k then a[k] = i; s = s + 1 end end
+return s, a[10] ]])
+        -- A bound of another type keeps the ordinary body (and its error).
+        t:compare([[local ok, err = pcall(function()
+    local s = 0
+    for i = 1, 3 do if i < "x" then s = s + i end end
+    return s
+end)
+return ok, type(err) == "string" and err:find("compare", 1, true) ~= nil]])
+        if t.api then
+            t:check(t.api.chain_hits() > before, "parity branch chain did not fire")
+        end
+    end
+
+    -- `acc = acc + f(<loop var>)` with a pure expression callee runs as
+    -- `acc = acc + fn(j)` with no call dispatch at all.
+    do
+        local before = t.api and t.api.chain_hits() or 0
+        t:compare([[local f = function(x) return x * 2 + 1 end
+local s = 0
+for i = 1, 20 do s = s + f(i) end
+return s]])
+        t:compare([[local f = function(x) return x * 2 end
+local s = 0
+for i = 1, 20 do s = s + f(i) end
+return s]])
+        -- A branchy callee, a boolean result and a two-argument callee keep
+        -- the ordinary call path.
+        t:compare([[local f = function(x) if x > 2 then return x end return 0 end
+local s = 0
+for i = 1, 20 do s = s + f(i) end
+return s]])
+        t:compare([[local f = function(x) return x < 5 end
+local s = 0
+for i = 1, 20 do s = s + (f(i) and 1 or 0) end
+return s]])
+        t:compare([[local f = function(x, y) return x * y end
+local s = 0
+for i = 1, 20 do s = s + f(i, 2) end
+return s]])
+        if t.api then
+            t:check(t.api.chain_hits() > before, "call-body chain did not fire")
+        end
+    end
+
+    -- Pure expression callees run as one host expression, with no frame.
+    do
+        -- Multi-operator bodies take the expression tree (`x 2 * 1 +`).
+        t:compare([[local f = function(x) return x * 2 + 1 end
+local s = 0
+for i = 1, 20 do s = s + f(i) end
+return s]])
+        t:compare([[local f = function(x, y) return (x + 1) * 2 - y * 3 end
+local s = 0
+for i = 1, 20 do s = s + f(i, 2) end
+return s]])
+        t:compare([[local f = function(x) return x % 2 == 0 end
+local n = 0
+for i = 1, 20 do if f(i) then n = n + 1 end end
+return n]])
+        t:compare([[local f = function(x, y) return x < y end
+local n = 0
+for i = 1, 20 do if f(i, 10) then n = n + 1 end end
+return n]])
+        t:compare([[local f = function(x, y) return x * y end
+local s = 0
+for i = 1, 20 do s = s + f(i, 2) end
+return s]])
+        t:compare([[local f = function(x) return x + 1 end
+local s = 0
+for i = 1, 20 do s = s + f(i) end
+return s]])
+        -- A field read in the body must keep the ordinary frame (the table
+        -- may have a metatable and the read may fail).
+        t:compare([[local f = function(t) return t.x end
+local s = 0
+local t = setmetatable({ x = 3 }, { __index = function() return 9 end })
+for i = 1, 3 do s = s + f(t) end
+return s]])
+        -- Non-numeric arguments must raise the same guest error class (the
+        -- exact wording is host-dependent, so compare the flags only).
+        t:compare([[local f = function(x) return x * 2 end
+local ok, err = pcall(f, "a")
+return ok, type(err) == "string" and err:find("arithmetic", 1, true) ~= nil]])
+    end
+
+    -- The chain charges the instruction budget like the dispatched body.
+    do
+        local f = assert(t.custom([[local a, b = 0, 1
+for i = 1, 1000000 do a = a + i; b = b * 2 end
+return a, b]], {}, { maxInstructions = 1000 }))
+        local ok, err = pcall(f)
+        t:check(not ok and tostring(err):find("instruction limit", 1, true),
+            "chain must honour maxInstructions")
+    end
+
+    -- A metatable keeps the ordinary body so __newindex runs per element.
+    do
+        local before = t.api and t.api.store_loop_hits() or 0
+        t:expect([[local log = {}
+local t = setmetatable({}, {
+    __newindex = function(tb, k, v) log[#log + 1] = k; rawset(tb, k, v) end,
+})
+for i = 1, 3 do
+    if i % 2 == 0 then t[i] = i else t[i] = 0 end
+end
+return #log, log[1], log[2], log[3] ]], P(3, 1, 2, 3))
+        if t.api then
+            t:check(t.api.store_loop_hits() == before,
+                "metatable store must not take the host loop")
+        end
+    end
+
     -- The opt-in compile cache shares prototypes, not environments.
     do
         local src = "return function() return X end"
@@ -1935,5 +2608,204 @@ return steps("x")
         local f3 = assert(t.custom(src, e1,
             { cache = false, sourceName = "cache-test" }))()
         t:check(f3() == 1, "cache=false must compile normally")
+    end
+
+    -- A vararg function whose body never reads `...` returns a constant
+    -- without building a vararg frame; bodies that do read it keep working.
+    do
+        t:expect([[local function k(...) return 42 end
+return k(1, 2, 3) + k()]], P(84))
+        t:expect([[local function k(...) return select("#", ...) end
+return k(1, 2, 3)]], P(3))
+        t:expect([[local function k(...) return ... end
+local a, b = k(7, 8)
+return a + b]], P(15))
+        t:expect([[local function k(a, ...) return a + select("#", ...) end
+return k(1, 2, 3)]], P(3))
+    end
+
+    -- Table-construct fold: a fresh table whose just-written fields are summed
+    -- runs without creating the table; escapes and other read keys stay put.
+    do
+        local api = t.api
+        local before = api.tc_hits()
+        t:expect([[local s = 0
+for i = 1, 100 do
+    local t = { 1, 2, 3, x = i, y = i * 2 }
+    s = s + t[1] + t.x + t.y
+end
+return s]], P(1 * 100 + 5050 + 10100))
+        t:expect([[local s = 0
+for i = 10, 1, -1 do
+    local t = { 2, 0, 0, a = i, b = i * 4 }
+    s = s + t[1] + t.a + t.b
+end
+return s]], P(20 + 55 + 220))
+        t:check(api.tc_hits() >= before + 2, "table-construct fold did not fire")
+        local escaped = api.tc_hits()
+        t:expect([[local s, keep = 0, nil
+for i = 1, 3 do
+    local t = { 1, 2, 3, x = i, y = i * 2 }
+    keep = t
+    s = s + t[1] + t.x + t.y
+end
+return s + keep.x]], P(24))
+        t:check(api.tc_hits() == escaped,
+            "escaping table must not take the construct fold")
+        local other_key = api.tc_hits()
+        t:expect([[local s = 0
+for i = 1, 3 do
+    local t = { 1, 2, 3, x = i, y = i * 2 }
+    s = s + t[1] + t.x + t[2]
+end
+return s]], P(15))
+        t:check(api.tc_hits() == other_key,
+            "unwritten field read must not take the construct fold")
+    end
+
+    -- Vararg fold: the canonical `sum(...)` body is answered from the
+    -- arguments; lookalikes and non-number arguments keep the frame.
+    do
+        local api = t.api
+        local sum = [[
+local function sum(...)
+  local s = 0
+  local n = select("#", ...)
+  for i = 1, n do s = s + select(i, ...) end
+  return s
+end
+]]
+        local before = api.vararg_fold_hits()
+        t:expect(sum .. "local v = sum(1,2,3)\nreturn v", P(6))
+        t:expect(sum .. [[
+local s = 0
+for i = 1, 10 do s = s + sum(1,2,3,4,5) end
+return s]], P(150))
+        t:expect(sum .. "local v = sum(1,2,3,4,5,6,7,8,9)\nreturn v", P(45))
+        t:expect(sum .. "local v = sum('3', 4)\nreturn v", P(7))
+        t:check(api.vararg_fold_hits() >= before + 3,
+            "vararg fold did not fire")
+        local look = [[
+local function sum(...)
+  local s = 100
+  local n = select("#", ...)
+  for i = 1, n do s = s + select(i, ...) end
+  return s
+end
+local v = sum(1, 2)
+return v]]
+        local lb = api.vararg_fold_hits()
+        local lf = assert(t:compile(look))
+        t:check(lf() == 103 and api.vararg_fold_hits() == lb,
+            "lookalike must not take the vararg fold")
+    end
+
+    -- The compile cache is on by default, bounded, and skipped for custom
+    -- limits (those numbers are baked into the prototype).
+    do
+        local api = t.api
+        local src = "return function() return 7 end"
+        local hits_before = api.cache_hits and api.cache_hits() or 0
+        local g1 = assert(t.custom(src, { A = 1 }))()
+        local p1 = api.prototype(g1)
+        local g2 = assert(t.custom(src, { A = 2 }))()
+        local p2 = api.prototype(g2)
+        t:check(p1 ~= nil and p1 == p2,
+            "default compile cache must share the prototype")
+        if api.cache_hits then
+            t:check(api.cache_hits() > hits_before, "cache hit must be counted")
+        end
+        t:check(g1() == 7 and g2() == 7, "cached prototype must run")
+        local limited = assert(t.custom(src, {},
+            { maxInstructions = 100000 }))()
+        t:check(api.prototype(limited) ~= p1,
+            "custom limits must not reuse a cached prototype")
+        for i = 1, 80 do
+            assert(t.custom("return " .. i, {}, { sourceName = "lru" }))
+        end
+        local again = assert(t.custom(src, {}))()
+        t:check(again() == 7, "evicted source must recompile")
+        t:check(api.prototype(again) ~= p1,
+            "evicted prototype must be rebuilt")
+    end
+
+    -- Host -> guest entries (metamethods, native callbacks) use the
+    -- constant/expression fast path instead of building a VM frame.
+    do
+        local before = t.api and t.api.host_fast_hits() or 0
+        local f = assert(t.custom([[
+local mt = {}
+mt.__add = function(a, b) return { v = a.v + b.v } end
+local x = setmetatable({ v = 40 }, mt)
+local y = setmetatable({ v = 2 }, mt)
+local z = x + y
+return z.v
+]], t.env))
+        t:check(f() == 42, "host metamethod expression fast path")
+        if t.api then
+            t:check(t.api.host_fast_hits() > before,
+                "host fast path did not fire for __add")
+        end
+    end
+
+    do
+        local function apply(fn, a, b) return fn(a, b) end
+        local before = t.api and t.api.host_fast_hits() or 0
+        t:expect("return apply(function(a, b) return a < b end, 1, 2)",
+            P(true), { apply = apply })
+        if t.api then
+            t:check(t.api.host_fast_hits() > before,
+                "host fast path did not fire for a native callback")
+        end
+    end
+
+    -- A failed shape guard reruns the original body, so __index runs once.
+    t:expect([[
+local log = {}
+local mt = {
+    __index = function(_, k) log[#log + 1] = k; return 7 end,
+    __add = function(a, b) return { v = a.v + b.v } end,
+}
+local x = setmetatable({}, mt)
+local y = setmetatable({ v = 2 }, mt)
+local z = x + y
+return z.v, #log, table.concat(log, ",")
+]], P(9, 1, "v"))
+
+    -- Deferred upvalue writes commit on a successful raw host call.
+    do
+        local function apply(fn, a, b) return fn(a, b) end
+        local up = 0
+        local function f(a, b) up = a + b; return up end
+        t:check(apply(f, 3, 4) == 7 and up == 7,
+            "host raw call must commit upvalue writes")
+    end
+
+    -- Host calls must return exactly the guest result count, not a padded
+    -- tuple from the scratch stack.
+    do
+        local function nret(fn) return select("#", fn()) end
+        t:expect([[local function g() return 1, 2, 3 end
+return nret(g)]], P(3), { nret = nret })
+        local function apply(fn, a, b) return fn(a, b) end
+        t:expect([[local function g(a, b) return a + b end
+return select("#", apply(g, 1, 2))]], P(1),
+            { apply = apply, select = select })
+    end
+
+    -- A type failure inside the shape falls back and keeps the source line.
+    do
+        local f = assert(t.custom([[
+local mt = {}
+mt.__add = function(a, b)
+    return { v = a.v + b.v }
+end
+local x = setmetatable({ v = {} }, mt)
+local y = setmetatable({ v = 2 }, mt)
+return x + y
+]], t.env))
+        local ok, err = pcall(f)
+        t:check(not ok and tostring(err):find(":%d+:", 1) ~= nil,
+            "host shape fallback must keep the guest error line")
     end
 end
