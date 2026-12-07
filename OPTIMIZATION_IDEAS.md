@@ -1055,8 +1055,19 @@ geomean 2.542x (-jon).
   параметров — inline) или `cp.host_fast_shape_fn` (trampoline к
   `host_shape_run`) после первого полностью проверенного вызова;
   `sort_comparator` 68 → 29 ms, `metatable_add` 17 → 15 ms.
-Корпус после 1j: сумма 578 ms (4.24x), geomean 3.061x (-joff); 206 ms
-(4.05x), geomean 3.216x (-jon).
+Слайс 1k (числовые циклы, DONE):
+- `try_numeric_fast` (9 форм) больше не пишет `S[body-локальных]`, `S[r]` и
+  `S[dest]` на каждой итерации — только на выходе/бейле; `arith_float`
+  59 → 34 ms.
+- `FORLOOP_SETTRUE` (195): таблица вынесена, `S[var]` пишется один раз;
+  `sieve` 20 → 17-19 ms.
+- `out[i] = g(i)` с host-функцией (`AL.scall_info`/`AL.scall_run`):
+  `string_concat` 15 → 3.5 ms.
+- матмул: внутри формы `236` host-цикл с выносом `a[i]`; `matmul` 32 → 15 ms.
+- `pairs`-аккумулятор: `next` напрямую с вынесенным control; `pairs_loop`
+  13 → 8 ms.
+Корпус после 1k: сумма 496 ms (4.93x), geomean 3.592x (-joff); 216 ms
+(3.86x), geomean 3.353x (-jon).
 
 ---
 
