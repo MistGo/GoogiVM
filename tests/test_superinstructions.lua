@@ -3043,6 +3043,22 @@ end)()]==])
 end)()]==])
     end
 
+    -- `parts[i] = tostring(i)`: the call and the store run in one host loop.
+    do
+        local before = t.api and t.api.scall_hits() or 0
+        t:compare([==[local parts = {}
+for i = 1, 100 do parts[i] = tostring(i) end
+return parts[1], parts[50], parts[100], #parts]==])
+        -- A guest callee keeps the ordinary body.
+        t:compare([==[local f = function(x) return x * 2 end
+local out = {}
+for i = 1, 10 do out[i] = f(i) end
+return out[10], out[1]]==])
+        if t.api then
+            t:check(t.api.scall_hits() > before, "store-call runner did not fire")
+        end
+    end
+
     -- `acc = acc + <table>.<field>(<loop var>)` with a plain host function.
     do
         local before = t.api and t.api.chain_hits() or 0

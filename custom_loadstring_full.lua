@@ -7087,6 +7087,7 @@ end
 -- plain) leaves the loop variable on the failed iteration so the ordinary
 -- body runs with its own error and metamethod order.
 AL.nbody_hits = 0
+AL.scall_hits = 0
 AL.HOST_SQRT = math.sqrt
 
 function AL.nbody_info(p, pc)
@@ -7223,6 +7224,75 @@ function AL.nbody_run(info, S, base, e, budget, idx, step, limit, r, varreg,
     S[r] = last
     S[varreg] = last
     return true, exitpc, budget
+end
+
+-- `for i = ... do out[i] = g(i) end` with a plain table and a host function
+-- `g` (the `parts[i] = tostring(i)` idiom): the call and the store run in one
+-- host loop and the global is resolved once (nothing in the body can rebind
+-- it).
+function AL.scall_info(p, pc)
+    if p.scall_pc == pc then return p.scall or nil end
+    p.scall_pc = pc
+    p.scall = false
+    local C, K = p.code, p.consts
+    local b = C[pc + 3]
+    local varreg = C[pc + 2]
+    if C[pc] ~= 110 or b == nil or b < 1 or b + 36 ~= pc then return nil end
+    if C[b] ~= 240 or C[b + 16] ~= 231 or C[b + 32] ~= 40 then return nil end
+    local treg, ksrc = C[b + 1], C[b + 2]
+    local st, kk = C[b + 3], C[b + 4]
+    local gk, arg, nres = C[b + 17], C[b + 18], C[b + 20]
+    if C[b + 33] ~= kk or C[b + 34] ~= st then return nil end
+    if ksrc ~= varreg or arg ~= varreg or nres ~= 1 then return nil end
+    local name = K[gk]
+    if type(name) ~= "string" then return nil end
+    if treg == varreg or kk == varreg or st == varreg or kk == st then
+        return nil
+    end
+    if kk < 1 or st < 1 or treg < 1 then return nil end
+    local info = { out = kk, name = name, body = b }
+    p.scall = info
+    return info
+end
+
+function AL.scall_run(info, S, base, e, budget, idx, step, limit, r, varreg,
+                      exitpc)
+    local out = S[base + info.out]
+    local fn = e and e[info.name]
+    if type(out) ~= "table" or getmetatable(out) ~= nil then return false end
+    if type(fn) ~= "function" or closure_info[fn] or special_native[fn] then
+        return false
+    end
+    local j = idx
+    local last = idx - step
+    if step > 0 then
+        while j <= limit do
+            out[j] = fn(j)
+            last = j
+            j = j + step
+            if budget then
+                budget = budget - 5
+                if budget <= 0 then
+                    error("instruction limit exceeded", 0)
+                end
+            end
+        end
+    else
+        while j >= limit do
+            out[j] = fn(j)
+            last = j
+            j = j + step
+            if budget then
+                budget = budget - 5
+                if budget <= 0 then
+                    error("instruction limit exceeded", 0)
+                end
+            end
+        end
+    end
+    S[r] = last
+    S[varreg] = last
+    return true, exitpc, budget, fn
 end
 
 run_closure = function(fn, trace, ...)
@@ -9220,6 +9290,25 @@ run_closure = function(fn, trace, ...)
                                     pc = C[pc + 3]
                                 end
                             else
+                            local si2
+                            if p.scall_pc == pc then si2 = p.scall or nil
+                            else si2 = AL.scall_info(p, pc) end
+                            if si2 then
+                                local ok, npc, nb, nfn = AL.scall_run(si2, S,
+                                    base, e, instructionBudget, idx, step,
+                                    limit, r, base + C[pc + 2], pc + 4)
+                                instructionBudget = nb
+                                if ok then
+                                    if nfn then last_native_fn = nfn end
+                                    AL.scall_hits = AL.scall_hits + 1
+                                    pc = npc
+                                else
+                                    p.fast[pc] = 0
+                                    S[r] = idx
+                                    S[base + C[pc + 2]] = idx
+                                    pc = C[pc + 3]
+                                end
+                            else
                             local mi
                             if p.cm_pc == pc then mi = p.cm or nil
                             else mi = AL.cm_info(p, pc) end
@@ -9242,6 +9331,7 @@ run_closure = function(fn, trace, ...)
                                 S[r] = idx
                                 S[base + C[pc + 2]] = idx
                                 pc = C[pc + 3]
+                            end
                             end
                             end
                         end
@@ -19892,6 +19982,7 @@ local vm_api = {
     cmethod_hits = function() return AL.cmethod_hits end,
     hoist_hits = function() return AL.hoist_hits end,
     nbody_hits = function() return AL.nbody_hits end,
+    scall_hits = function() return AL.scall_hits end,
     tc_hits = function() return AL.tc_hits end,
     vararg_fold_hits = function() return AL.vararg_fold_hits end,
 }
