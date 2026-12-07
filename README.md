@@ -242,6 +242,8 @@ custom_loadstring_full.lua   # GoogiVM (compiler, optimizer, and VM in one file)
 README.md                    # Project overview and API
 TECHNICAL.md                 # Internal architecture and opcode reference
 AGENTS.md                    # Guidelines and invariants for AI coding agents
+REGISTER_CODEGEN.md          # Design note: planned register-based emitter
+HYBRID.md                    # Hybrid tier design (baselines, templates, coverage gate)
 tools/                       # Dispatch-tree maintenance (see tools/README.md)
 run_all_tests.lua            # Automated test runner
 tests/                       # 18 test modules + test suite documentation
