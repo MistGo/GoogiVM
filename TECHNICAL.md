@@ -52,7 +52,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 
 ---
 
-## 4. Bytecode & Superinstructions (Opcodes 1-248, 194 fused slots defined)
+## 4. Bytecode & Superinstructions (Opcodes 1-248, 195 fused slots defined)
 
 ### Base Opcodes (`1–51`)
 
@@ -68,7 +68,7 @@ When a local variable is declared, the compiler emits a `NOP` placeholder (`cell
 | `36–43` | `NEWTABLE`, `FIELD`, `INDEX`, `SETFIELD`, `SETINDEX`, `SELF`, `SETLIST`, `SETLISTMULTI` | Table creation, reads, writes, methods, and array initializers |
 | `44–50` | `MARK`, `POP`, `FORPREP`, `FORLOOP`, `CLOSURE`, `PEEK`, `NOP` | Multi-return markers, numeric `for`, closures, and stack helpers |
 
-### Fused Superinstructions (`52-248`, 194 defined)
+### Fused Superinstructions (`52-248`, 195 defined)
 
 `optimize_code(co, n)` runs after a function is compiled. **It never shifts instruction addresses:** it overwrites the first instruction of a matched pattern and marks the remaining `len - 1` instruction slots in `dead[]`. The VM advances `pc` by `4 * len` (e.g., `+8`, `+12`, `+16`, `+20`, `+24`, `+28`, `+32`, `+36`, `+40`, `+48`, `+52`, `+56`, `+60`, `+72`, `+96`, `+144`, or `+288`).
 
@@ -99,6 +99,7 @@ Several opcode families share one opcode and carry a **kind** in a dead slot (`C
 | `126` | `PUSH_ADD_UV` | `x + u` / `u + x` pushed as one value (`GETLOCAL`/`GETUPVAL` + `ADD`, including the `PUSH_OP_RS` form). Used for call arguments, further arithmetic and stores |
 | `127` | `ASSIGN_RUV` | The `PUSH_ADD_UV` result stored straight into a local: `local y = x + u` in one dispatch |
 | `128` | `INDEX_FMA` | `t[i] = t[i] <op> a * u[i]` for parallel arrays: the target staging, both indexed reads, the coefficient (register, upvalue or constant), the product/add or subtract, and the store in one dispatch. Host `t[i]`/`u[i]` keep `__index`/`__newindex` and the arithmetic metamethods; the original slots are read by the handler, so the emitting pattern fixes the layout |
+| `129` | `CALL_OPEN` | `f(...)` and up to four local/constant prefix arguments (`f(a, ...)`, `f(a, b, ...)`, including `PUSH_LOCALS2` prefixes) in a vararg function: the callee kind/ref, `nres` and tail flag replace `PUSH_CALL_FN; MARK; [prefixes;] VARARG -1; CALLD`. A guest vararg callee with the matching number of fixed parameters and no hidden `arg` shares the caller's vararg table directly; a guest non-vararg callee copies only its fixed parameters; native/special callees, computed prefixes, five or more prefixes, `arg`-using callees and exhausted depth limits fall back to the original `VARARG`/`CALLD` still present in the dead slots |
 | `132–133` | `TFOR_2`, `TFOR_1` | Full generic `for` header fused into 1 dispatch; runs `ipairs` and `pairs`/`next` directly in-VM without per-iteration function call overhead. When the body is one fused assignment (`ASSIGN_RR`/`ASSIGN_RK`), one indexed store (`SETINDEX_RR`/`SETINDEX_RK`) or one append (`APPEND`) immediately before the back-edge, a whole-loop runner consumes the remaining elements in one dispatch. Assignments may use `v`, `i`/`k`, a constant or another local; stores and appends use the loop variables (and a constant for `SETINDEX_RK`). A fresh plain append target tracks its length once; metatables keep the per-element `#out`. `__index`/`__newindex`/`__len` and metamethod order are unchanged. Other bodies fall back to the per-iteration path |
 | `134–141` | `NEWTABLE_LOCAL`, `SETLIST_R`, `SETLIST_K`, `SETLIST_ADD_RK`, `NEWTABLE_FIELD_R`/`K`, `NEWTABLE_SETINDEX_R`, `NEWTABLE_LIST3_ADD_RK` | Fast table allocation and inline array/hash constructor population. `NEWTABLE_SETINDEX_R` also covers `t[k] = { field = local }`; the constructor may be followed by a `CLEARREG` for its temporary, which the fused op performs itself (body advance 44 instead of 40) |
 | `143–144` | `ADD_ASSIGN_BINOP_RR`, `SETLOCAL_BOOL` | In-place update with an in-VM `__add` frame push; `dest = true/false` |
@@ -197,7 +198,7 @@ registers once at the loop exit rather than once per iteration.
 - **Shared Cell Record:**
   When a closure captures exactly one variable and that variable is the fresh cell created for it — the common `for i = 1, n do fs[i] = function() return i end end` shape — the cell and the record become the same table: the constructor writes `{ v = value, proto, env, false, true }` and stores that table in its own upvalue slot. This removes one allocation per closure and is what lifted the per-iteration capture benchmark above FiOne.
 - **Test Hook:**
-  `custom_loadstring` also returns a small `vm_api` table as its second value (`dofile` callers that keep one value are unaffected). `vm_api.prototype(fn)` exposes the compiled prototype of a guest closure so `tests/test_superinstructions.lua` can assert that a fusion actually produced an opcode; value checks alone cannot catch a rule that quietly stops matching. `vm_api.whole_loop_hits()` returns the number of whole-loop `ipairs`/`pairs` bodies executed, and `vm_api.numeric_fast_hits()` the number of numeric-`for` multi-instruction bodies that entered the host loop, so the loop tests can assert that the fast path actually ran. `vm_api.tier2_promotions()`, `tier2_hits()` and `tier2_misses()` expose the Tier-2 counters so `tests/test_tier2.lua` can assert that a guarded host template really fired rather than merely returning the right value. `vm_api.tail_loop_hits()` counts the self-tail host loops so `tests/test_tailcalls.lua` can assert that the entry-compare shape took the fast path; `vm_api.collatz_hits()` does the same for the parity back-edge loop in `tests/test_superinstructions.lua`.
+  `custom_loadstring` also returns a small `vm_api` table as its second value (`dofile` callers that keep one value are unaffected). `vm_api.prototype(fn)` exposes the compiled prototype of a guest closure so `tests/test_superinstructions.lua` can assert that a fusion actually produced an opcode; value checks alone cannot catch a rule that quietly stops matching. `vm_api.whole_loop_hits()` returns the number of whole-loop `ipairs`/`pairs` bodies executed, and `vm_api.numeric_fast_hits()` the number of numeric-`for` multi-instruction bodies that entered the host loop, so the loop tests can assert that the fast path actually ran. `vm_api.tier2_promotions()`, `tier2_hits()` and `tier2_misses()` expose the Tier-2 counters so `tests/test_tier2.lua` can assert that a guarded host template really fired rather than merely returning the right value. `vm_api.open_call_hits()` counts `CALL_OPEN` fast-path executions for the vararg tests. `vm_api.tail_loop_hits()` counts the self-tail host loops so `tests/test_tailcalls.lua` can assert that the entry-compare shape took the fast path; `vm_api.collatz_hits()` does the same for the parity back-edge loop in `tests/test_superinstructions.lua`.
 
 ### 5.1 Error reporting, guest `pcall`, and sandbox hygiene
 

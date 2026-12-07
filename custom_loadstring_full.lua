@@ -68,6 +68,7 @@ local tier2_promoted = 0
 local tier2_hits, tier2_misses = 0, 0
 local tail_loop_hits = 0
 local collatz_hits = 0
+local open_call_hits = 0
 local function tier2_next_char(fci, nargs, str, idx, set, negate,
                                e, f, g, h, budget)
     if nargs ~= 4 or type(str) ~= "string" or type(idx) ~= "number" or
@@ -1993,6 +1994,9 @@ local FOP = {
     ASSIGN_RUV = 127,
     -- `t[i] = t[i] <op> a * u[i]`: parallel-array update.
     INDEX_FMA = 128,
+    -- `f(...)` with a guest callee: pass the caller's vararg table straight
+    -- into the callee frame instead of expanding it onto the stack.
+    CALL_OPEN = 129,
 
     -- `{v, v + k1, v + k2}` built directly into an existing local.
     NEWTABLE_LIST3_RK = 185,
@@ -6489,11 +6493,8 @@ run_closure = function(fn, trace, ...)
                                     error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
                                 end
                             else
-                                if op < 135 then
-                                    if op == 134 then
-        S[base + C[pc + 1]] = {}
-        pc = pc + 8
-                                    elseif op == 132 then
+                                if op < 134 then
+                                    if op == 132 then
         local r = base + C[pc + 1]
         local f = S[r]
         if f == ipairs_iter then
@@ -6659,6 +6660,169 @@ run_closure = function(fn, trace, ...)
             S[top] = f
             pc = pc + 4
         end
+                                    elseif op == 129 then
+        -- `f(...)`: pass the caller's vararg table straight to a guest
+        -- callee. The original VARARG/CALLD stay in place as a fallback.
+        local kind = C[pc + 1]
+        local ref = C[pc + 2]
+        local mreg = C[pc + 3]
+        local nres = C[pc + 4]
+        local tail = C[pc + 5] == 1
+        local f
+        if kind == 1 then f = S[base + ref]
+        elseif kind == 2 then f = U[ref + 4].v
+        else f = e[K[ref]] end
+        local fci = closure_info[f]
+        local cp = fci and fci[1]
+        local pidx, pcount = pc + 8, 0
+        local pv1, pv2, pv3, pv4
+        while pcount < 4 do
+            local pop = C[pidx]
+            if pop == 4 then
+                pcount = pcount + 1
+                local v = S[base + C[pidx + 1]]
+                if pcount == 1 then pv1 = v
+                elseif pcount == 2 then pv2 = v
+                elseif pcount == 3 then pv3 = v
+                else pv4 = v end
+                pidx = pidx + 4
+            elseif pop == 1 then
+                pcount = pcount + 1
+                local v = K[C[pidx + 1]]
+                if pcount == 1 then pv1 = v
+                elseif pcount == 2 then pv2 = v
+                elseif pcount == 3 then pv3 = v
+                else pv4 = v end
+                pidx = pidx + 4
+            elseif pop == FOP.PUSH_LOCALS2 and pcount + 2 <= 4 then
+                local a = S[base + C[pidx + 1]]
+                local b = S[base + C[pidx + 2]]
+                pcount = pcount + 2
+                if pcount == 2 then pv1, pv2 = a, b
+                elseif pcount == 3 then pv2, pv3 = a, b
+                else pv3, pv4 = a, b end
+                pidx = pidx + 8
+            else
+                break
+            end
+        end
+        local nargs = pcount + (va and va.n or 0)
+        if limArgs and nargs > limArgs then
+            error("too many arguments", 0)
+        end
+        local can_open = fci and cp and not cp.vararg_arg and
+            (not cp.isvararg or cp.numparams == pcount) and
+            (not limDepth or fi < limDepth)
+        if can_open then
+            open_call_hits = open_call_hits + 1
+            local np = cp.numparams
+            local cmax = cp.maxreg
+            if tail then
+                for j = 1, np do
+                    local v
+                    if j <= pcount then
+                        if j == 1 then v = pv1
+                        elseif j == 2 then v = pv2
+                        elseif j == 3 then v = pv3
+                        else v = pv4 end
+                    else
+                        local k = j - pcount
+                        if va and k <= va.n then v = va[k] end
+                    end
+                    S[base + j] = v
+                end
+                for j = np + 1, cmax do S[base + j] = nil end
+                if limStack and base + cmax > limStack then
+                    error("stack limit exceeded", 0)
+                end
+                cur.p = cp
+                cur.ups = fci
+                cur.pc = 1
+                cur.line = nil
+                cur.callpc = pc
+                cur.callerp = p
+                cur.cl = f
+                cur.va = cp.isvararg and va or nil
+                local cenv = fci[2]
+                if fci[3] and getfenv then cenv = getfenv(f) end
+                cur.env = cenv
+                p = cp
+                C = cp.code
+                K = cp.consts
+                U = fci
+                e = cenv
+                maxreg = cmax
+                va = cur.va
+                top = base + cmax
+                pc = cp.entry or 1
+            else
+                local fpos = top + 1
+                for j = 1, np do
+                    local v
+                    if j <= pcount then
+                        if j == 1 then v = pv1
+                        elseif j == 2 then v = pv2
+                        elseif j == 3 then v = pv3
+                        else v = pv4 end
+                    else
+                        local k = j - pcount
+                        if va and k <= va.n then v = va[k] end
+                    end
+                    S[fpos + j - 1] = v
+                end
+                for j = np + 1, cmax do S[fpos + j - 1] = nil end
+                if limStack and fpos + cmax - 1 > limStack then
+                    error("stack limit exceeded", 0)
+                end
+                cur.pc = pidx + 8
+                cur.line = p.lines and p.lines[pc]
+                frames[fi] = cur
+                local nfree = free_frame_count
+                local frame
+                if nfree > 0 then
+                    frame = free_frames[nfree]
+                    free_frames[nfree] = nil
+                    free_frame_count = nfree - 1
+                else
+                    frame = {}
+                end
+                local cenv = fci[2]
+                if fci[3] and getfenv then cenv = getfenv(f) end
+                frame.p = cp
+                frame.ups = fci
+                frame.base = fpos
+                frame.pc = 1
+                frame.ret_sp = top
+                frame.wanted = nres
+                frame.va = cp.isvararg and va or nil
+                frame.env = cenv
+                frame.cl = f
+                frame.line = nil
+                frame.callpc = pc
+                cur = frame
+                fi = fi + 1
+                frames[fi] = cur
+                trace.cur = cur
+                trace.fi = fi
+                p = cp
+                C = cp.code
+                K = cp.consts
+                U = fci
+                e = cenv
+                base = fpos - 1
+                maxreg = cmax
+                va = frame.va
+                pc = cp.entry or 1
+                top = fpos + cmax - 1
+            end
+        else
+            -- Restore the original stack shape and let VARARG/CALLD do the
+            -- ordinary call.
+            top = top + 1
+            S[top] = f
+            S[base + mreg] = top
+            pc = pc + 8
+        end
                                     elseif op == 128 then
         -- `t[i] = t[i] <op> a * u[i]`: the target staging, both indexed
         -- reads, the coefficient, the arithmetic and the store in one
@@ -6684,36 +6848,29 @@ run_closure = function(fn, trace, ...)
                                         error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
                                     end
                                 else
-                                    if op < 141 then
-                                        if op < 138 then
-                                            if op == 135 then
+                                    if op < 138 then
+                                        if op == 134 then
+        S[base + C[pc + 1]] = {}
+        pc = pc + 8
+                                        elseif op == 135 then
         local t = S[base + C[pc + 1]]
         t[C[pc + 2]] = S[base + C[pc + 3]]
         pc = pc + 12
-                                            elseif op == 136 then
+                                        elseif op == 136 then
         local t = S[base + C[pc + 1]]
         t[C[pc + 2]] = K[C[pc + 3]]
         pc = pc + 12
-                                            elseif op == 137 then
+                                        elseif op == 137 then
         local t = S[base + C[pc + 1]]
         t[C[pc + 2]] = S[base + C[pc + 3]] + K[C[pc + 9]]
         pc = pc + 20
-                                            else
-                                                error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
-                                            end
                                         else
+                                            error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                        end
+                                    else
+                                        if op < 142 then
                                             if op == 139 then
         local t = { [K[C[pc + 1]]] = K[C[pc + 2]] }
-        if C[pc + 3] > 0 then
-            S[base + C[pc + 3]] = t
-            pc = pc + 24
-        else
-            top = top + 1
-            S[top] = t
-            pc = pc + 20
-        end
-                                            elseif op == 138 then
-        local t = { [K[C[pc + 1]]] = S[base + C[pc + 2]] }
         if C[pc + 3] > 0 then
             S[base + C[pc + 3]] = t
             pc = pc + 24
@@ -6734,16 +6891,41 @@ run_closure = function(fn, trace, ...)
             end
         end
         pc = pc + adv
+                                            elseif op == 138 then
+        local t = { [K[C[pc + 1]]] = S[base + C[pc + 2]] }
+        if C[pc + 3] > 0 then
+            S[base + C[pc + 3]] = t
+            pc = pc + 24
+        else
+            top = top + 1
+            S[top] = t
+            pc = pc + 20
+        end
+                                            elseif op == 141 then
+        local v = S[base + C[pc + 2]]
+        local t = {
+            v,
+            v + K[C[pc + 29]],
+            v + K[C[pc + 49]],
+        }
+        local c = C[pc + 3]
+        if c > 0 then
+            local sreg = base + c
+            S[sreg] = S[sreg] + t[K[C[pc + 77]]]
+            pc = pc + 96
+        else
+            S[base + C[pc + 1]] = t
+            pc = pc + 72
+        end
                                             else
                                                 error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
                                             end
-                                        end
-                                    else
-                                        if op < 145 then
-                                            if op == 144 then
+                                        else
+                                            if op < 145 then
+                                                if op == 144 then
         S[base + C[pc + 1]] = (C[pc + 2] == 1)
         pc = pc + 8
-                                            elseif op == 143 then
+                                                elseif op == 143 then
         local dest = base + C[pc + 1]
         local a = S[base + C[pc + 2]]
         local b = S[base + C[pc + 3]]
@@ -6823,35 +7005,19 @@ run_closure = function(fn, trace, ...)
             S[dest] = S[dest] + (a * b)
             pc = pc + 24
         end
-                                            elseif op == 142 then
+                                                elseif op == 142 then
         local v = S[base + C[pc + 1]] % S[base + C[pc + 2]]
         if v == K[C[pc + 3]] then
             pc = pc + 24
         else
             pc = C[pc + 14]
         end
-                                            elseif op == 141 then
-        local v = S[base + C[pc + 2]]
-        local t = {
-            v,
-            v + K[C[pc + 29]],
-            v + K[C[pc + 49]],
-        }
-        local c = C[pc + 3]
-        if c > 0 then
-            local sreg = base + c
-            S[sreg] = S[sreg] + t[K[C[pc + 77]]]
-            pc = pc + 96
-        else
-            S[base + C[pc + 1]] = t
-            pc = pc + 72
-        end
+                                                else
+                                                    error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                                end
                                             else
-                                                error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
-                                            end
-                                        else
-                                            if op < 148 then
-                                                if op == 145 then
+                                                if op < 148 then
+                                                    if op == 145 then
         local r = base + C[pc + 1]
         local step = S[r + 2]
         local limit = S[r + 1]
@@ -6872,7 +7038,7 @@ run_closure = function(fn, trace, ...)
         else
             pc = pc + 4
         end
-                                                elseif op == 146 then
+                                                    elseif op == 146 then
         local r = base + C[pc + 1]
         local step = S[r + 2]
         local limit = S[r + 1]
@@ -6898,7 +7064,7 @@ run_closure = function(fn, trace, ...)
         else
             pc = pc + 4
         end
-                                                elseif op == 147 then
+                                                    elseif op == 147 then
         local cop = C[pc + 4]
         local a = S[base + C[pc + 1]]
         local b = S[base + C[pc + 2]]
@@ -6916,11 +7082,11 @@ run_closure = function(fn, trace, ...)
             S[top] = v
             pc = C[pc + 3]
         end
+                                                    else
+                                                        error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                                    end
                                                 else
-                                                    error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
-                                                end
-                                            else
-                                                if op == 148 then
+                                                    if op == 148 then
         local cop = C[pc + 4]
         local a = S[base + C[pc + 1]]
         local b = K[C[pc + 2]]
@@ -6938,7 +7104,7 @@ run_closure = function(fn, trace, ...)
             S[top] = v
             pc = C[pc + 3]
         end
-                                                elseif op == 149 then
+                                                    elseif op == 149 then
         local cop = C[pc + 4]
         local a = S[base + C[pc + 1]]
         local b = S[base + C[pc + 2]]
@@ -6956,7 +7122,7 @@ run_closure = function(fn, trace, ...)
         else
             pc = pc + 16
         end
-                                                elseif op == 150 then
+                                                    elseif op == 150 then
         local cop = C[pc + 4]
         local a = S[base + C[pc + 1]]
         local b = K[C[pc + 2]]
@@ -6974,8 +7140,9 @@ run_closure = function(fn, trace, ...)
         else
             pc = pc + 16
         end
-                                                else
-                                                    error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                                    else
+                                                        error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                                    end
                                                 end
                                             end
                                         end
@@ -13505,6 +13672,62 @@ local function custom_loadstring(source, env, opts)
                     end
                 end
             end
+
+            -- `f(...)`: PUSH_CALL_FN; MARK; VARARG -1; CALLD. Keep the
+            -- original VARARG/CALLD as the runtime fallback, but expose the
+            -- open form so a guest vararg callee can reuse the caller's
+            -- vararg table without expanding it.
+            for pc = 1, n - 12, 4 do
+                if not dead[pc] and co[pc] == FOP.PUSH_CALL_FN and
+                   co[pc + 4] == MARK and co[pc + 5] == co[pc + 3] and
+                   co[pc + 8] == VARARG and co[pc + 9] == -1 and
+                   co[pc + 12] == CALLD and co[pc + 13] == co[pc + 3] and
+                   no_targets(pc, 4) then
+                    local kind, ref, mreg = co[pc + 1], co[pc + 2], co[pc + 3]
+                    local nres, tail = co[pc + 14], co[pc + 15]
+                    co[pc] = FOP.CALL_OPEN
+                    co[pc + 1] = kind
+                    co[pc + 2] = ref
+                    co[pc + 3] = mreg
+                    co[pc + 4] = nres
+                    co[pc + 5] = tail
+                end
+            end
+
+            -- `f(a, b, ...)`: up to four fixed local/constant prefix
+            -- arguments before the open tail. The prefix slots stay in place
+            -- for fallback.
+            for pc = 1, n - 4, 4 do
+                if not dead[pc] and co[pc] == FOP.PUSH_CALL_FN and
+                   co[pc + 4] == MARK and co[pc + 5] == co[pc + 3] then
+                    local idx, k = pc + 8, 0
+                    while k < 4 do
+                        local pop = co[idx]
+                        if pop == GETLOCAL or pop == LOADK then
+                            k = k + 1
+                            idx = idx + 4
+                        elseif pop == FOP.PUSH_LOCALS2 and k + 2 <= 4 then
+                            k = k + 2
+                            idx = idx + 8
+                        else
+                            break
+                        end
+                    end
+                    if k > 0 and idx + 7 <= n and
+                       co[idx] == VARARG and co[idx + 1] == -1 and
+                       co[idx + 4] == CALLD and co[idx + 5] == co[pc + 3] and
+                       no_targets(pc, k + 4) then
+                        local kind, ref, mreg = co[pc + 1], co[pc + 2], co[pc + 3]
+                        local nres, tail = co[idx + 6], co[idx + 7]
+                        co[pc] = FOP.CALL_OPEN
+                        co[pc + 1] = kind
+                        co[pc + 2] = ref
+                        co[pc + 3] = mreg
+                        co[pc + 4] = nres
+                        co[pc + 5] = tail
+                    end
+                end
+            end
         end
 
         local function parse_call_args(offset, callname, callwhat)
@@ -15404,6 +15627,7 @@ local vm_api = {
     tier2_misses = function() return tier2_misses end,
     tail_loop_hits = function() return tail_loop_hits end,
     collatz_hits = function() return collatz_hits end,
+    open_call_hits = function() return open_call_hits end,
 }
 
 return custom_loadstring, vm_api

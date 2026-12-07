@@ -119,4 +119,209 @@ return f(0, 7, 8)
     t:compare("local function f() return 1, 2, 3 end return f(), f()")
     t:compare("local function f() return end local a, b = 1, 2 a, b = f() return a, b")
     t:compare("local function f() return end local t = {0, f()} return #t, t[1]")
+
+    -- Open-argument ABI: a pure f(...) passes the caller's vararg table
+    -- through to the callee (tail and non-tail), with fixed-parameter
+    -- callees and non-guest callees still falling back to the ordinary path.
+    t:compare([[
+local function f(...)
+  local s = 0
+  local n = select('#', ...)
+  for i = 1, n do s = s + select(i, ...) end
+  return s
+end
+local function g(...) return f(...) end
+return g(1, 2, 3)
+]])
+    t:compare([[
+local function f(...) return select('#', ...), ... end
+local function g(...) local a, b, c = f(...); return a, b, c end
+return g(4, 5)
+]])
+    t:compare([[
+local function f(a, b) return a + b end
+local function g(...) return f(...) end
+return g(4, 5, 99)
+]])
+    t:compare([[
+local function f(a, ...) return a + select('#', ...) end
+local function g(...) return f(...) end
+return g(4, 5, 6)
+]])
+    t:compare([[
+local function f(...) return select('#', ...), ... end
+local function g(...) return f(...) end
+return g(false, nil, 0)
+]])
+    t:compare([[
+local function f(...) return select('#', ...) end
+local function g(...) return math.max(...) end
+return g(1, 9, 2)
+]])
+    t:compare([[
+local function f(...) return arg and arg.n or select('#', ...) end
+local function g(...) return f(...) end
+return g(1, 2, 3)
+]])
+    t:compare([[
+local function f(...) end
+local function g(...) f(...) end
+return g(1, 2, 3)
+]])
+    t:compare([[
+local function f(...) return select('#', ...) end
+local function g(...) local h = f; return h(...) end
+return g(1, 2, 3)
+]])
+    t:compare([[
+f = function(...) return select('#', ...) end
+local function g(...) return f(...) end
+return g(1, 2, 3)
+]])
+    t:compare([[
+local function f(...) return ... end
+local function g(...) local t = {f(...)}; return #t, t[1], t[3] end
+return g(1, 2, 3)
+]])
+    t:compare([[
+local function f(...) return select('#', ...) end
+local function h(a, b) return a + b end
+local function g(...) return h(f(...), 10) end
+return g(1, 2, 3)
+]])
+    t:compare([[
+local function f(a, ...) return a + select('#', ...) end
+local function g(x, ...) return f(x, ...) end
+return g(4, 5, 6)
+]])
+    t:compare([[
+local function f(a, ...) return a + select('#', ...) end
+local function g(x, ...) local r = f(x, ...); return r end
+return g(4, 5, 6)
+]])
+    t:compare([[
+local function f(a, ...) return a + select('#', ...) end
+local function g(...) return f(7, ...) end
+return g(5, 6)
+]])
+    t:compare([[
+local function f(a, b) return a * 100 + b end
+local function g(x, ...) return f(x, ...) end
+return g(4, 5, 6)
+]])
+    t:compare([[
+local function f(a, b, ...) return a * 100 + b + select('#', ...) end
+local function g(x, ...) return f(x, ...) end
+return g(4, 5, 6)
+]])
+    t:compare([[
+local function f(a, b, ...) return a * 100 + b + select('#', ...) end
+local function g(x, y, ...) return f(x, y, ...) end
+return g(4, 5, 6)
+]])
+    t:compare([[
+local function f(a, b, c) return a * 100 + b * 10 + c end
+local function g(x, y, z, ...) return f(x, y, z, ...) end
+return g(4, 5, 6, 7, 8)
+]])
+    t:compare([[
+local function f(a, b, ...) return a * 100 + b + select('#', ...) end
+local function g(x, y, z, ...) return f(x, y, z, ...) end
+return g(4, 5, 6)
+]])
+    t:compare([[
+local function f(a, ...) return a + select('#', ...) end
+local function g(x, y, ...) return f(x, y, ...) end
+return g(4, 5, 6)
+]])
+    t:compare([[
+local function f(a, b, ...) return tostring(a) .. ':' .. tostring(b) .. ':' .. tostring(select(1, ...)) end
+local function g(x, y, ...) return f(x, y, ...) end
+return g(false, nil, 7)
+]])
+    t:compare([[
+local function f(a, b, c, d, e, ...) return a + b + c + d + e + select('#', ...) end
+local function g(x, ...) return f(x, 2, 3, 4, 5, ...) end
+return g(1, 6)
+]])
+    t:compare([[
+local function g(x, ...) return select(2, ...) end
+return g(1, 2, 3)
+]])
+    t:compare([[
+local function f(a, ...) return tostring(a) .. ':' .. tostring(select(1, ...)) end
+local function g(x, ...) return f(x, ...) end
+return g(false, false)
+]])
+    t:compare([[
+local function g(x, ...) return math.max(x, ...) end
+return g(4, 5, 6)
+]])
+    t:compare([[
+local function f(a, ...) return a + (arg and arg.n or select('#', ...)) end
+local function g(x, ...) return f(x, ...) end
+return g(4, 5, 6)
+]])
+    t:compare([[
+local f = nil
+local function g(...) return f(...) end
+local ok, err = pcall(g, 1)
+return ok, type(err)
+]])
+    t:compare([[
+local function f(...) return select('#', ...) end
+local function g(...) return f(...) end
+return g(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20)
+]])
+
+    do
+        local before = t.api.open_call_hits()
+        local f = assert(t.custom([[
+local function f(...) return select('#', ...) end
+local function g(...) return f(...) end
+return function(n)
+  local s = 0
+  for i = 1, n do s = s + g(1, 2, 3) end
+  return s
+end
+]], t.env, { maxInstructions = math.huge }))
+        local work = f()
+        t:equal(work(1000), 3000)
+        t:check(t.api.open_call_hits() > before,
+            "open-argument fast path did not fire")
+    end
+
+    do
+        local before = t.api.open_call_hits()
+        local f = assert(t.custom([[
+local function f(a, ...) return a + select('#', ...) end
+local function g(x, ...) return f(x, ...) end
+return function(n)
+  local s = 0
+  for i = 1, n do s = s + g(4, 5, 6) end
+  return s
+end
+]], t.env, { maxInstructions = math.huge }))
+        local work = f()
+        t:equal(work(1000), 6000)
+        t:check(t.api.open_call_hits() > before,
+            "prefixed open-argument fast path did not fire")
+    end
+
+    do
+        local before = t.api.open_call_hits()
+        local f = assert(t.custom([[
+local function f(a, b, ...) return a * 100 + b + select('#', ...) end
+local function g(x, y, ...) return f(x, y, ...) end
+return function(n)
+  local s = 0
+  for i = 1, n do s = s + g(4, 5, 6) end
+  return s
+end
+]], t.env, { maxInstructions = math.huge }))
+        local work = f()
+        t:equal(work(1000), 406000)
+        t:check(t.api.open_call_hits() > before,
+            "multi-prefix open-argument fast path did not fire")
+    end
 end

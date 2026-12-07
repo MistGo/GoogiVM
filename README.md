@@ -50,7 +50,8 @@ Lua 5.1 Source
   - Guest `pcall`/`xpcall` around interpreted closures keep the same sandbox format: host file paths and internal VM line numbers are never exposed.
 - **Bounded Stack for Tail Calls:**
   - `return f(...)` reuses the current frame **and** its original stack region, so even millions of tail calls stay within a constant `maxStack` footprint.
-- **Superinstruction Peephole Optimizer (194 Fused Opcodes + Leaf Inlining):**
+  - `f(...)` and up to four local/constant prefixes (`f(a, ...)`, `f(a, b, ...)`, ...) in a vararg function use `CALL_OPEN`: a guest vararg callee with matching fixed parameters reads the caller's vararg table directly, and a guest non-vararg callee copies only its fixed parameters. Native/special callees, five or more prefixes, computed prefixes and `arg` users keep the ordinary `VARARG`/`CALLD` path.
+- **Superinstruction Peephole Optimizer (195 Fused Opcodes + Leaf Inlining):**
   - Fuses local moves, constant loads, binary arithmetic, compound assignments (`s = s + i`, `s = s + t[i]`, `s = (s + i) % k`, `t[i % k] = v`), multiple-assignment swaps (`a, b = b, a`, `t[i], t[j] = t[j], t[i]`), table reads/writes (`t[k] = v`, `t.field = v`, `t[k].field`), short-circuit comparisons (`and`/`or`), conditional branches (`if a < b`, `if x % d == 0`, `if x == nil`), numeric `for` bodies (including `s = s * k`, `s = s % k` and `s = s .. k`), per-iteration closures, table constructors, direct calls of global/upvalue/local functions (`next(t, k)`, `math.floor(x)`, `fib(n - 1)`, `v[j + 1] * f(j)`), `select(k, ...)` read directly from the vararg table, and `ipairs`/`pairs` generic `for` loops that run the iterator and the loop step inside one dispatch (`TFOR_1`/`TFOR_2`) instead of a dispatch-heavy sequence.
   - Opcode families share a single opcode with a *kind* stored in a dead slot, so the dispatch tree stays small: all twelve comparison branches, all seven compound assignments, and the whole `and`/`or` test family each cost one opcode instead of six to eighteen.
   - The same `TFOR_1`/`TFOR_2` handlers run a whole `ipairs` or `pairs` loop in one dispatch when the body is one fused assignment (`s = s + v`, `s = s + i`, `n = n + 1`, ...), one indexed store (`out[i] = v`, `out[k] = v`, `out[i] = 0`), or one append (`out[#out + 1] = v`). `__index`, `__newindex`, `__len` and operator metamethods still fire per element in source order; unsupported bodies fall back to the per-iteration path.
@@ -207,8 +208,8 @@ lua run_all_tests.lua
 ```
 
 Expected output:
-- **LuaJIT 2.1.1720049189:** `TOTAL: 19255 checks, 0 failed`
-- **Lua 5.4.6:** `TOTAL: 19231 checks, 0 failed`
+- **LuaJIT 2.1.1720049189:** `TOTAL: 19290 checks, 0 failed`
+- **Lua 5.4.6:** `TOTAL: 19266 checks, 0 failed`
 
 See [`tests/README.md`](tests/README.md) for a description of all 17 test modules.
 

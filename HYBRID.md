@@ -254,7 +254,7 @@ simulation code, and keeps `__index`/`__newindex`/arithmetic metamethods.
 The held-out dispatch count for sunfish drops from 186.8M to 178.6M. The
 dispatch tree was rebuilt from a fresh blended profile, which also accounts for
 part of the md5/inspect movement. The test baseline at that point was
-19,142/19,118; the current baseline is 19,255/19,231.
+19,142/19,118; the current baseline is 19,290/19,266.
 
 ### Generic basic-block tier (measured, not adopted)
 
@@ -410,7 +410,32 @@ The inspect renderer now covers plain table trees, so it sits at 7.4x / 4.1x.
 On the unified corpus (which contains no templates) the controller costs about
 1-2% `-joff`, because a miss is resolved on its first call; the held-out gain is
 now ~3.5x `-joff` and ~4x `-jon`. With Tier 1 plus the loop tests the baseline
-is 19,255 checks on LuaJIT and 19,231 on Lua 5.4.
+is 19,290 checks on LuaJIT and 19,266 on Lua 5.4.
+
+### Open-argument ABI (adopted)
+
+`CALL_OPEN` replaces the `PUSH_CALL_FN; MARK; [prefixes;] VARARG -1; CALLD`
+sequence for a pure `f(...)` and up to four local/constant prefixes
+(`f(a, ...)`, `f(a, b, ...)`, ...), including prefixes already fused as
+`PUSH_LOCALS2`. A guest vararg callee with the matching number of fixed
+parameters and no hidden `arg` keeps the caller's vararg table; a guest
+non-vararg callee copies only its fixed parameters. Native/special callees,
+computed prefix expressions, five or more prefixes, `arg` users and
+deep-call-limit cases fall back to the original `VARARG`/`CALLD`, which remain
+in the dead slots.
+
+Microbenchmarks with a forwarding vararg callee (1M iterations):
+
+| Shape | Before `-joff` | After `-joff` | Before `-jon` | After `-jon` |
+|---|---:|---:|---:|---:|
+| tail `f(...)` | 2021 ms | **1701 ms** | 590 ms | **480 ms** |
+| non-tail `local x = f(...)` | 2398 ms | **1997 ms** | 675 ms | **538 ms** |
+| pass-through no work | 1680 ms | **1246 ms** | 701 ms | **458 ms** |
+| tail `f(a, ...)` | 1995 ms | **1754 ms** | 627 ms | **464 ms** |
+| tail `f(a, b, ...)` | 1918 ms | **1600 ms** | 513 ms | **438 ms** |
+
+`vm_api.open_call_hits()` exposes the counter for tests. Five or more fixed
+prefixes, or a computed prefix expression, stay on the original path.
 
 ### Call-result consumer probe (measured, not adopted)
 

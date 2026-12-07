@@ -11,14 +11,14 @@ luajit run_all_tests.lua
 lua run_all_tests.lua
 ```
 
-- **LuaJIT 2.1.1720049189 (primary target):** `19,255 checks, 0 failed`
-- **Lua 5.4.6 (compatibility target):** `19,231 checks, 0 failed` (24 checks that depend on Lua 5.1 `getfenv`/`setfenv` or LuaJIT `__len` table semantics are skipped automatically when those features are absent).
+- **LuaJIT 2.1.1720049189 (primary target):** `19,290 checks, 0 failed`
+- **Lua 5.4.6 (compatibility target):** `19,266 checks, 0 failed` (24 checks that depend on Lua 5.1 `getfenv`/`setfenv` or LuaJIT `__len` table semantics are skipped automatically when those features are absent).
 
 Last refreshed: 2026-12-06 on LuaJIT 2.1.1720049189 and Lua 5.4.6.
 
-Of the 19,255 LuaJIT checks, **18,000 (93.5%) are differential fuzz
+Of the 19,290 LuaJIT checks, **18,000 (93.3%) are differential fuzz
 generations** from `test_fuzz.lua` (15,000 expressions + 3,000 programs); the
-remaining ~1,255 are hand-written assertions across the other 17 modules. The
+remaining ~1,290 are hand-written assertions across the other 17 modules. The
 headline number therefore measures fuzz volume, not 19k independent claims
 about behaviour.
 
@@ -34,7 +34,7 @@ about behaviour.
 | `test_statements.lua` | 212 | Locals, globals, multiple assignment, `if`/`elseif`/`else`, `while`, `repeat`/`until`, numeric & generic `for`, whole-loop `ipairs`/`pairs`/numeric bodies (assignments, indexed stores, appends, upvalue tables, counters, `table.insert`, vararg `select` sums), zero-argument calls (with and without results), `break`, `do`, `return` |
 | `test_functions.lua` | 33 | Parameters, recursion, closures, mutable shared upvalues, method definitions & calls (`:`) |
 | `test_tables.lua` | 41 | List, hash, and mixed table constructors, nested tables, multi-return tail expansion (`{1, f()}`) |
-| `test_varargs_multiret.lua` | 59 | `...`, `select`, multi-return adjustment, `(f())` truncation, varargs in calls/returns/tables, direct vararg frames for five-argument local/upvalue/global calls and the hidden `arg` table |
+| `test_varargs_multiret.lua` | 94 | `...`, `select`, multi-return adjustment, `(f())` truncation, varargs in calls/returns/tables, direct vararg frames for five-argument local/upvalue/global calls, the open-argument `CALL_OPEN` ABI (pure and up to four local/constant prefixes, tail/non-tail, fixed/vararg callees, native/special/`arg` fallbacks) and the hidden `arg` table |
 | `test_metatables.lua` | 23 | `__index`, `__newindex`, `__add`..`__pow`, `__unm`, `__concat`, `__eq`, `__lt`, `__le`, `__call`, `__len`, `__tostring` |
 | `test_environment.lua` | 28 | Sandbox isolation, empty default `env`, `env` metatables, `getfenv`/`setfenv` across stack levels and closures |
 | `test_errors.lua` | 66 | API argument validation, syntax errors with line numbers, runtime error propagation through `pcall`/`xpcall`, sandbox-formatted errors caught by guest `pcall` (no host paths), errors in host-called closures and their metamethods |
@@ -46,4 +46,4 @@ about behaviour.
 | `test_stress.lua` | 14 | 5,000-deep recursion, 150 locals, 1,000-element table constructors, 120 parameters, 100 return values, 100 KB strings |
 | `test_limits.lua` | 24 | `maxSourceBytes`, `maxCodeSlots`, `maxInstructions`, `maxCallDepth`, `maxStack`, `maxArgs`, `maxReturns`, native `getfenv`/`setfenv` rejection, source-line tracebacks |
 | `test_tailcalls.lua` | 28 | Frame-reusing tail calls (`return f(...)`), 600,000-step tail recursion under `maxCallDepth = 10` and the default `maxStack` (constant stack footprint), the three-parameter entry-compare host loop (`tail_loop_hits`), its EQ/GT exits, non-number fallback and instruction budget, argument-order preservation, vararg/method/native tail calls |
-| **Total** | **19,255** | **All modules pass with 0 failures** |
+| **Total** | **19,290** | **All modules pass with 0 failures** |
