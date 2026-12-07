@@ -134,6 +134,8 @@ local chunk, err = custom_loadstring(source, env, options)
 - **Success:** returns a callable Lua function `chunk(...)`.
 - **Failure:** returns `nil, err` where `err` is a human-readable syntax or option validation error.
 
+The loader's second return value is the diagnostics table used by the test suite: `vm_api.version` (the release tag, e.g. `"0.1.0"`), `prototype`, `dump`/`undump`, `traceback`, and the `*_hits()` counters that report which fast paths fired.
+
 ### Options & Resource Limits
 
 All limits are enabled by default and can be customized per chunk or disabled individually by passing `math.huge`:
@@ -240,6 +242,7 @@ every change.
 ```text
 custom_loadstring_full.lua   # GoogiVM (compiler, optimizer, and VM in one file)
 README.md                    # Project overview and API
+CHANGELOG.md                 # Release notes (Keep a Changelog)
 TECHNICAL.md                 # Internal architecture and opcode reference
 AGENTS.md                    # Guidelines and invariants for AI coding agents
 REGISTER_CODEGEN.md          # Design note: planned register-based emitter
@@ -252,4 +255,6 @@ LICENSE                      # MIT License
 
 ## License
 
-MIT License. See [`LICENSE`](LICENSE).
+MIT License. See [`LICENSE`](LICENSE). The same notice is embedded in the
+header of `custom_loadstring_full.lua`, so the single file stays
+self-contained when copied out of the repository.
