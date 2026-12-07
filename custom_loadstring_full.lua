@@ -3770,6 +3770,7 @@ local function raw_call_info(cp, host_mode)
     end
     local function reject()
         cp[key] = false
+        if cp.crets == false and cp.raw_call == false then cp.no_fast = true end
         return nil
     end
     if cp.isvararg or cp.numparams > 2 or not HOST_RAWGET then
@@ -8555,8 +8556,12 @@ run_closure = function(fn, trace, ...)
         end
         local fci = closure_info[f]
         local t2_done = false
-        local cret = fci and fci[1].crets
-        if cret == nil and fci then cret = const_return_info(fci[1]) end
+        local cpf = fci and fci[1]
+        local cret
+        if cpf and not cpf.no_fast then
+            cret = cpf.crets
+            if cret == nil then cret = const_return_info(cpf) end
+        end
         if cret and nres <= 1 then
             if instructionBudget then
                 instructionBudget = instructionBudget - cret.cost
@@ -10164,8 +10169,12 @@ run_closure = function(fn, trace, ...)
         local nres = C[pc + 4]
         local fci = closure_info[f]
         local t2_done = false
-        local cret = fci and fci[1].crets
-        if cret == nil and fci then cret = const_return_info(fci[1]) end
+        local cpf = fci and fci[1]
+        local cret
+        if cpf and not cpf.no_fast then
+            cret = cpf.crets
+            if cret == nil then cret = const_return_info(cpf) end
+        end
         if cret and nres <= 1 then
             if instructionBudget then
                 instructionBudget = instructionBudget - cret.cost
@@ -10182,8 +10191,8 @@ run_closure = function(fn, trace, ...)
             pc = pc + 16
             t2_done = true
         end
-        if not t2_done and fci and nres <= 2 and
-           fci[1].raw_call ~= false then
+        if not t2_done and cpf and not cpf.no_fast and nres <= 2 and
+           cpf.raw_call ~= false then
             local ok, ntop, nbudget = try_raw_call(fci[1], fci, nres, S,
                 top + 1, top, a, nil, limDepth, fi,
                 instructionBudget, limRet)
@@ -10285,8 +10294,12 @@ run_closure = function(fn, trace, ...)
         local nres = C[pc + 4]
         local fci = closure_info[f]
         local t2_done = false
-        local cret = fci and fci[1].crets
-        if cret == nil and fci then cret = const_return_info(fci[1]) end
+        local cpf = fci and fci[1]
+        local cret
+        if cpf and not cpf.no_fast then
+            cret = cpf.crets
+            if cret == nil then cret = const_return_info(cpf) end
+        end
         if cret and nres <= 2 then
             if instructionBudget then
                 instructionBudget = instructionBudget - cret.cost
@@ -10305,8 +10318,8 @@ run_closure = function(fn, trace, ...)
             pc = pc + 20
             t2_done = true
         end
-        if not t2_done and fci and nres <= 2 and
-           fci[1].raw_call ~= false then
+        if not t2_done and cpf and not cpf.no_fast and nres <= 2 and
+           cpf.raw_call ~= false then
             local ok, ntop, nbudget = try_raw_call(fci[1], fci, nres, S,
                 top + 1, top, a, b, limDepth, fi,
                 instructionBudget, limRet)
@@ -10460,8 +10473,12 @@ run_closure = function(fn, trace, ...)
         local nres = C[pc + 4]
         local fci = closure_info[f]
         local t2_done = false
-        local cret = fci and fci[1].crets
-        if cret == nil and fci then cret = const_return_info(fci[1]) end
+        local cpf = fci and fci[1]
+        local cret
+        if cpf and not cpf.no_fast then
+            cret = cpf.crets
+            if cret == nil then cret = const_return_info(cpf) end
+        end
         if cret and nres <= 1 then
             if instructionBudget then
                 instructionBudget = instructionBudget - cret.cost
@@ -10478,8 +10495,8 @@ run_closure = function(fn, trace, ...)
             pc = pc + 16
             t2_done = true
         end
-        if not t2_done and fci and nres <= 2 and
-           fci[1].raw_call ~= false then
+        if not t2_done and cpf and not cpf.no_fast and nres <= 2 and
+           cpf.raw_call ~= false then
             local ok, ntop, nbudget = try_raw_call(fci[1], fci, nres, S,
                 top + 1, top, a, nil, limDepth, fi,
                 instructionBudget, limRet)
@@ -10588,8 +10605,12 @@ run_closure = function(fn, trace, ...)
         local nres = C[pc + 4]
         local fci = closure_info[f]
         local t2_done = false
-        local cret = fci and fci[1].crets
-        if cret == nil and fci then cret = const_return_info(fci[1]) end
+        local cpf = fci and fci[1]
+        local cret
+        if cpf and not cpf.no_fast then
+            cret = cpf.crets
+            if cret == nil then cret = const_return_info(cpf) end
+        end
         if cret and nres <= 2 then
             if instructionBudget then
                 instructionBudget = instructionBudget - cret.cost
@@ -10608,8 +10629,8 @@ run_closure = function(fn, trace, ...)
             pc = pc + 20
             t2_done = true
         end
-        if not t2_done and fci and nres <= 2 and
-           fci[1].raw_call ~= false then
+        if not t2_done and cpf and not cpf.no_fast and nres <= 2 and
+           cpf.raw_call ~= false then
             local ok, ntop, nbudget = try_raw_call(fci[1], fci, nres, S,
                 top + 1, top, a, b, limDepth, fi,
                 instructionBudget, limRet)
