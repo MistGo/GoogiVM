@@ -2872,6 +2872,47 @@ return a.x, a.y]==])
         end
     end
 
+    -- Loop-invariant vararg sum: `s = s + sum(1, 2, 3, 4, 5)` evaluates the
+    -- call once and runs `s = s + c` for the remaining iterations.
+    do
+        local before = t.api and t.api.hoist_hits() or 0
+        local SUM = [==[local function sum(...)
+    local s = 0
+    local n = select("#", ...)
+    for i = 1, n do s = s + select(i, ...) end
+    return s
+end
+]==]
+        t:compare(SUM .. [==[return (function()
+local s = 0
+for i = 1, 50 do s = s + sum(1, 2, 3, 4, 5) end
+local u = 0
+for i = 1, 50 do u = u + sum(7) end
+local v = 0
+for i = 1, 50 do v = v + sum(2.5, -1) end
+local w = 0
+for i = 10, 1, -1 do w = w + sum(1, 2) end
+return s, u, v, w
+end)()]==])
+        -- A sum with a non-number argument keeps the guest call.
+        t:compare(SUM .. [==[local ok, err = pcall(function()
+    local s = 0
+    for i = 1, 5 do s = s + sum(1, "x") end
+    return s
+end)
+return ok, type(err) == "string" and err:find("arithmetic", 1, true) ~= nil]==])
+        -- A callee that is not the canonical sum is not hoisted.
+        t:compare([==[local function count(...) return select("#", ...) end
+return (function()
+    local s = 0
+    for i = 1, 20 do s = s + count(1, 2, 3) end
+    return s
+end)()]==])
+        if t.api then
+            t:check(t.api.hoist_hits() > before, "hoist runner did not fire")
+        end
+    end
+
     -- `acc = acc + <table>.<field>(<loop var>)` with a plain host function.
     do
         local before = t.api and t.api.chain_hits() or 0

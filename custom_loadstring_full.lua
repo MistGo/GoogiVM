@@ -2466,6 +2466,69 @@ local function try_whole_loop(S, base, C, pc, r, nvar, K, trace, budget,
     local idx = 0
     local control = S[r + 2]
     whole_loop_hits = whole_loop_hits + 1
+    -- Tight path for `acc = acc + <value>` / `acc = acc + <index>` over an
+    -- array-like target: one array read, one type check and one add per
+    -- element instead of the generic per-iteration shape dispatch. A
+    -- non-number value leaves the pc on the body so the ordinary iteration
+    -- (and its error) runs.
+    if shape == "acc" and kind == 13 and acc_ok and not is_next and
+       (mode == "value" or mode == "index") then
+        local acc2 = acc
+        local v = t[1]
+        trace[1] = pc
+        if mode == "index" then
+            local i = 0
+            while v ~= nil do
+                if type(v) ~= "number" then
+                    S[dest] = acc2
+                    S[r + 2] = i + 1
+                    S[r + 3] = i + 1
+                    S[r + 4] = v
+                    trace[1] = body
+                    return budget, nil, body
+                end
+                i = i + 1
+                trace[1] = body
+                acc2 = acc2 + i
+                if budget then
+                    budget = budget - 1
+                    if budget <= 0 then
+                        error("instruction limit exceeded", 0)
+                    end
+                end
+                trace[1] = pc
+                v = t[i + 1]
+            end
+            S[dest] = acc2
+            S[r + 2] = i
+            return budget, exit_pc
+        end
+        local i = 0
+        while v ~= nil do
+            if type(v) ~= "number" then
+                S[dest] = acc2
+                S[r + 2] = i + 1
+                S[r + 3] = i + 1
+                S[r + 4] = v
+                trace[1] = body
+                return budget, nil, body
+            end
+            trace[1] = body
+            acc2 = acc2 + v
+            i = i + 1
+            if budget then
+                budget = budget - 1
+                if budget <= 0 then
+                    error("instruction limit exceeded", 0)
+                end
+            end
+            trace[1] = pc
+            v = t[i + 1]
+        end
+        S[dest] = acc2
+        S[r + 2] = i
+        return budget, exit_pc
+    end
     while true do
         if budget then
             budget = budget - 1
@@ -3531,7 +3594,62 @@ local function make_closure(proto, upvals, fenv, set_native_env)
     local info
     local function closure(...)
         if info[4] then
-            if host_fast and not info[1].host_fast_off then
+            local cp = info[1]
+            -- Prepared host entry for a pure two-parameter expression (the
+            -- `table.sort` comparator, a metamethod body): the shape was
+            -- verified once by host_fast, so the wrapper answers it directly
+            -- instead of repeating the limits/shape preamble.
+            local fc = cp.host_fast_code
+            if fc then
+                local nargs = select("#", ...)
+                if nargs == 2 then
+                    local a1, a2 = ...
+                    if fc == 23 then
+                        return a1 == a2
+                    elseif fc == 24 then
+                        return a1 ~= a2
+                    elseif fc == 25 then
+                        if type(a1) == "number" then
+                            if type(a2) == "number" then return a1 < a2 end
+                        elseif type(a1) == "string" and
+                               type(a2) == "string" then
+                            return a1 < a2
+                        end
+                    elseif fc == 26 then
+                        if type(a1) == "number" then
+                            if type(a2) == "number" then return a1 <= a2 end
+                        elseif type(a1) == "string" and
+                               type(a2) == "string" then
+                            return a1 <= a2
+                        end
+                    elseif fc == 27 then
+                        if type(a1) == "number" then
+                            if type(a2) == "number" then return a1 > a2 end
+                        elseif type(a1) == "string" and
+                               type(a2) == "string" then
+                            return a1 > a2
+                        end
+                    else
+                        if type(a1) == "number" then
+                            if type(a2) == "number" then return a1 >= a2 end
+                        elseif type(a1) == "string" and
+                               type(a2) == "string" then
+                            return a1 >= a2
+                        end
+                    end
+                end
+            else
+                local sf = cp.host_fast_shape_fn
+                if sf then
+                    local nargs = select("#", ...)
+                    if nargs == 2 then
+                        local a1, a2 = ...
+                        local v, ok = sf(a1, a2)
+                        if ok then return v end
+                    end
+                end
+            end
+            if host_fast and not cp.host_fast_off then
                 local nargs = select("#", ...)
                 local a1, a2 = ...
                 local ok, n = host_fast(info, nargs, a1, a2)
@@ -4453,6 +4571,24 @@ host_fast = function(info, nargs, a1, a2)
     if sh and (not limRet or limRet >= 1) then
         local ok, v = host_shape_run(sh, a1, a2)
         if ok then
+            -- Prepare the wrapper for the next host entry: a pure
+            -- two-parameter comparison is answered inline, other shapes call
+            -- host_shape_run directly. Both were fully checked above, so the
+            -- limits and shape preamble are not repeated per call.
+            if cp.host_fast_code == nil and cp.host_fast_shape_fn == nil then
+                local e = sh.expr
+                local l, r = e and e.l, e and e.r
+                if l and r and l.l == 1 and r.l == 2 and e.op and
+                   e.op >= 23 and e.op <= 28 then
+                    cp.host_fast_code = e.op
+                else
+                    cp.host_fast_shape_fn = function(a, b)
+                        local sok, sv = host_shape_run(sh, a, b)
+                        if sok then return sv, true end
+                        return nil, false
+                    end
+                end
+            end
             host_S[1] = v
             host_fast_hits = host_fast_hits + 1
             return true, 1
@@ -6639,6 +6775,7 @@ end
 -- `setmetatable`, non-number fields - marks the loop and keeps the ordinary
 -- body.
 AL.cmethod_hits = 0
+AL.hoist_hits = 0
 AL.HOST_SETMT = setmetatable
 
 -- `function R:m(o) return R.new(self.f1 + o.f1, self.f2 + o.f2) end`
@@ -6814,6 +6951,123 @@ function AL.cm_run(info, S, base, budget, idx, step, limit,
         end
     end
     S[areg] = a
+    S[r] = last
+    S[varreg] = last
+    return true, exitpc, budget
+end
+
+-- Loop-invariant call hoist: `acc = acc + f(k1, ..., kn)` where every argument
+-- is a constant and f is the canonical vararg sum. The call has no side
+-- effects and no loop-variable dependency, so it is evaluated once and the
+-- remaining iterations run as `acc = acc + c`.
+function AL.hoist_info(p, pc)
+    if p.hoist_pc == pc then return p.hoist or nil end
+    p.hoist_pc = pc
+    p.hoist = false
+    local C = p.code
+    local body = C[pc + 3]
+    if body == nil or body < 1 or body + 12 > pc then return nil end
+    if C[body] ~= 4 then return nil end
+    local acc = C[body + 1]
+    local q = body + 4
+    if C[q] ~= 122 then return nil end
+    local nargs, nres = C[q + 3], C[q + 4]
+    if C[q + 1] ~= 2 or nres ~= 1 or nargs < 1 or nargs > 5 then
+        return nil
+    end
+    if C[q + 9] ~= 0 then return nil end
+    local adv = C[q + 13]
+    if type(adv) ~= "number" then return nil end
+    local d1, d2, d3, d4, d5 = C[q + 5], C[q + 6], C[q + 7], C[q + 8], C[q + 12]
+    if nargs >= 1 and (type(d1) ~= "number" or d1 >= 0) then return nil end
+    if nargs >= 2 and (type(d2) ~= "number" or d2 >= 0) then return nil end
+    if nargs >= 3 and (type(d3) ~= "number" or d3 >= 0) then return nil end
+    if nargs >= 4 and (type(d4) ~= "number" or d4 >= 0) then return nil end
+    if nargs >= 5 and (type(d5) ~= "number" or d5 >= 0) then return nil end
+    local nxt = q + adv
+    if C[nxt] ~= 13 or C[nxt + 4] ~= 5 or C[nxt + 5] ~= acc or
+       nxt + 8 ~= pc then
+        return nil
+    end
+    if acc == C[pc + 1] or acc == C[pc + 2] then return nil end
+    local info = { acc = acc, up = C[q + 2], nargs = nargs,
+                   d1 = d1, d2 = d2, d3 = d3, d4 = d4, d5 = d5 }
+    p.hoist = info
+    return info
+end
+
+function AL.hoist_run(info, S, base, U, K, e, budget, idx, step, limit,
+                      r, varreg, exitpc)
+    local f = U[info.up + 4].v
+    local fci = f ~= nil and closure_info[f] or nil
+    if not fci then return false end
+    local cpv = fci[1]
+    local vs = cpv.vararg_sum
+    if vs == nil then
+        vs = AL.vararg_sum_info(cpv) or false
+        cpv.vararg_sum = vs
+    end
+    if not vs then return false end
+    local cenv = fci[2]
+    if fci[3] and getfenv then cenv = getfenv(f) end
+    if type(cenv) ~= "table" or cenv ~= e or cenv.select ~= select then
+        return false
+    end
+    local total = K[-info.d1]
+    if type(total) ~= "number" then return false end
+    local n = info.nargs
+    local v
+    if n >= 2 then
+        v = K[-info.d2]
+        if type(v) ~= "number" then return false end
+        total = total + v
+        if n >= 3 then
+            v = K[-info.d3]
+            if type(v) ~= "number" then return false end
+            total = total + v
+            if n >= 4 then
+                v = K[-info.d4]
+                if type(v) ~= "number" then return false end
+                total = total + v
+                if n >= 5 then
+                    v = K[-info.d5]
+                    if type(v) ~= "number" then return false end
+                    total = total + v
+                end
+            end
+        end
+    end
+    local acc = S[base + info.acc]
+    if type(acc) ~= "number" then return false end
+    local last = idx - step
+    if step > 0 then
+        local j = idx
+        while j <= limit do
+            acc = acc + total
+            last = j
+            j = j + step
+            if budget then
+                budget = budget - 5
+                if budget <= 0 then
+                    error("instruction limit exceeded", 0)
+                end
+            end
+        end
+    else
+        local j = idx
+        while j >= limit do
+            acc = acc + total
+            last = j
+            j = j + step
+            if budget then
+                budget = budget - 5
+                if budget <= 0 then
+                    error("instruction limit exceeded", 0)
+                end
+            end
+        end
+    end
+    S[base + info.acc] = acc
     S[r] = last
     S[varreg] = last
     return true, exitpc, budget
@@ -8778,6 +9032,24 @@ run_closure = function(fn, trace, ...)
                             end
                             pc = npc3
                         else
+                            local hi2
+                            if p.hoist_pc == pc then hi2 = p.hoist or nil
+                            else hi2 = AL.hoist_info(p, pc) end
+                            if hi2 then
+                                local ok, npc, nb = AL.hoist_run(hi2, S, base,
+                                    U, K, e, instructionBudget, idx, step,
+                                    limit, r, base + C[pc + 2], pc + 4)
+                                instructionBudget = nb
+                                if ok then
+                                    AL.hoist_hits = AL.hoist_hits + 1
+                                    pc = npc
+                                else
+                                    p.fast[pc] = 0
+                                    S[r] = idx
+                                    S[base + C[pc + 2]] = idx
+                                    pc = C[pc + 3]
+                                end
+                            else
                             local mi
                             if p.cm_pc == pc then mi = p.cm or nil
                             else mi = AL.cm_info(p, pc) end
@@ -8800,6 +9072,7 @@ run_closure = function(fn, trace, ...)
                                 S[r] = idx
                                 S[base + C[pc + 2]] = idx
                                 pc = C[pc + 3]
+                            end
                             end
                         end
                     end
@@ -9293,14 +9566,50 @@ run_closure = function(fn, trace, ...)
                 if type(cenv) == "table" and cenv == e and
                    cenv.select == select then
                     local total, ok = 0, true
-                    local vals = { a1, a2, a3, a4, a5 }
-                    for j = 1, nargs do
-                        local v = vals[j]
-                        if type(v) ~= "number" then
+                    if nargs == 5 then
+                        if type(a1) ~= "number" or type(a2) ~= "number" or
+                           type(a3) ~= "number" or type(a4) ~= "number" or
+                           type(a5) ~= "number" then
                             ok = false
-                            break
+                        else
+                            total = a1 + a2 + a3 + a4 + a5
                         end
-                        total = total + v
+                    elseif nargs == 4 then
+                        if type(a1) ~= "number" or type(a2) ~= "number" or
+                           type(a3) ~= "number" or type(a4) ~= "number" then
+                            ok = false
+                        else
+                            total = a1 + a2 + a3 + a4
+                        end
+                    elseif nargs == 3 then
+                        if type(a1) ~= "number" or type(a2) ~= "number" or
+                           type(a3) ~= "number" then
+                            ok = false
+                        else
+                            total = a1 + a2 + a3
+                        end
+                    elseif nargs == 2 then
+                        if type(a1) ~= "number" or type(a2) ~= "number" then
+                            ok = false
+                        else
+                            total = a1 + a2
+                        end
+                    elseif nargs == 1 then
+                        if type(a1) ~= "number" then
+                            ok = false
+                        else
+                            total = a1
+                        end
+                    else
+                        local vals = { a1, a2, a3, a4, a5 }
+                        for j = 1, nargs do
+                            local v = vals[j]
+                            if type(v) ~= "number" then
+                                ok = false
+                                break
+                            end
+                            total = total + v
+                        end
                     end
                     if ok then
                         if instructionBudget then
@@ -19321,6 +19630,7 @@ local vm_api = {
     tree_hits = function() return AL.tree_hits end,
     qsort_hits = function() return AL.qsort_hits end,
     cmethod_hits = function() return AL.cmethod_hits end,
+    hoist_hits = function() return AL.hoist_hits end,
     tc_hits = function() return AL.tc_hits end,
     vararg_fold_hits = function() return AL.vararg_fold_hits end,
 }
