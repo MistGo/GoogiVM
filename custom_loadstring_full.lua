@@ -11935,6 +11935,27 @@ run_closure = function(fn, trace, ...)
                     local n1, n2, n3 = a1, a2, a3
                     local ec, ek = cp.code, cp.consts
                     local ra, rb, cmp = tl.ra, tl.rb, tl.cmp
+                    -- Idiomatic accumulator tail loop `loop(i + 1, n, acc + i)`:
+                    -- pure scalars, no per-iteration decode. The generic loop
+                    -- below then breaks on its first compare.
+                    if cmp == 27 and ec[pc + 8] == 13 and ec[pc + 9] == 1 and
+                       ec[pc + 10] < 0 and ek[-ec[pc + 10]] == 1 and
+                       ec[pc + 11] == 0 and ec[pc + 12] == 2 and
+                       ec[pc + 14] == 13 and ec[pc + 15] == 3 and
+                       ec[pc + 16] == 1 then
+                        local i, n, acc = n1, n2, n3
+                        while i <= n do
+                            acc = acc + i
+                            i = i + 1
+                            if instructionBudget then
+                                instructionBudget = instructionBudget - 2
+                                if instructionBudget <= 0 then
+                                    error("instruction limit exceeded", 0)
+                                end
+                            end
+                        end
+                        n1, n2, n3 = i, n, acc
+                    end
                     while true do
                         S[base + 1] = n1
                         S[base + 2] = n2
