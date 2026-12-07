@@ -2913,6 +2913,86 @@ end)()]==])
         end
     end
 
+    -- nbody pair loop: the fused `237`/`238` distance and velocity blocks run
+    -- as one host loop with the per-`i` reads hoisted.
+    do
+        local before = t.api and t.api.nbody_hits() or 0
+        t:compare([==[local sim = function(n)
+        local N = 5
+        local x, y, z = {}, {}, {}
+        local vx, vy, vz = {}, {}, {}
+        for i = 1, N do
+          x[i], y[i], z[i] = i, -i, i * 0.5
+          vx[i], vy[i], vz[i] = 0.0, 0.0, 0.0
+        end
+        local dt = 0.001
+        for step = 1, n do
+          for i = 1, N do
+            for j = i + 1, N do
+              local dx = x[j] - x[i]
+              local dy = y[j] - y[i]
+              local dz = z[j] - z[i]
+              local d2 = dx * dx + dy * dy + dz * dz
+              local inv = dt / (d2 * math.sqrt(d2))
+              vx[i] = vx[i] + dx * inv
+              vy[i] = vy[i] + dy * inv
+              vz[i] = vz[i] + dz * inv
+              vx[j] = vx[j] - dx * inv
+              vy[j] = vy[j] - dy * inv
+              vz[j] = vz[j] - dz * inv
+            end
+          end
+          for i = 1, N do
+            x[i] = x[i] + dt * vx[i]
+            y[i] = y[i] + dt * vy[i]
+            z[i] = z[i] + dt * vz[i]
+          end
+        end
+        return x[1] + y[2] + z[3]
+      end
+return sim(300), sim(1), sim(0)]==])
+        -- A non-number coordinate keeps the guest arithmetic error.
+        t:compare([==[local sim = function(n)
+        local N = 5
+        local x, y, z = {}, {}, {}
+        local vx, vy, vz = {}, {}, {}
+        for i = 1, N do
+          x[i], y[i], z[i] = i, -i, i * 0.5
+          vx[i], vy[i], vz[i] = 0.0, 0.0, 0.0
+        end
+        x[3] = "z"
+        local dt = 0.001
+        for step = 1, n do
+          for i = 1, N do
+            for j = i + 1, N do
+              local dx = x[j] - x[i]
+              local dy = y[j] - y[i]
+              local dz = z[j] - z[i]
+              local d2 = dx * dx + dy * dy + dz * dz
+              local inv = dt / (d2 * math.sqrt(d2))
+              vx[i] = vx[i] + dx * inv
+              vy[i] = vy[i] + dy * inv
+              vz[i] = vz[i] + dz * inv
+              vx[j] = vx[j] - dx * inv
+              vy[j] = vy[j] - dy * inv
+              vz[j] = vz[j] - dz * inv
+            end
+          end
+          for i = 1, N do
+            x[i] = x[i] + dt * vx[i]
+            y[i] = y[i] + dt * vy[i]
+            z[i] = z[i] + dt * vz[i]
+          end
+        end
+        return x[1] + y[2] + z[3]
+      end
+local ok, err = pcall(sim, 3)
+return ok, type(err) == "string" and err:find("arithmetic", 1, true) ~= nil]==])
+        if t.api then
+            t:check(t.api.nbody_hits() > before, "nbody tier did not fire")
+        end
+    end
+
     -- `acc = acc + <table>.<field>(<loop var>)` with a plain host function.
     do
         local before = t.api and t.api.chain_hits() or 0

@@ -7073,6 +7073,158 @@ function AL.hoist_run(info, S, base, U, K, e, budget, idx, step, limit,
     return true, exitpc, budget
 end
 
+-- nbody pair loop:
+--   for j = i + 1, N do
+--     local dx = x[j] - x[i]; local dy = y[j] - y[i]; local dz = z[j] - z[i]
+--     local d2 = dx * dx + dy * dy + dz * dz
+--     local inv = dt / (d2 * math.sqrt(d2))
+--     vx[i] += dx * inv ... vx[j] -= dx * inv ...
+--   end
+-- The fused `237` (dx/dy/dz/d2) and `238` (six velocity updates) bodies are
+-- decoded once into a host loop; `x[i]`, `y[i]`, `z[i]` and the three
+-- accumulator slots are loop invariant, so they are hoisted. A non-number
+-- read (only possible from outside these loops, since the tables must be
+-- plain) leaves the loop variable on the failed iteration so the ordinary
+-- body runs with its own error and metamethod order.
+AL.nbody_hits = 0
+AL.HOST_SQRT = math.sqrt
+
+function AL.nbody_info(p, pc)
+    if p.nbody_pc == pc then return p.nbody or nil end
+    p.nbody_pc = pc
+    p.nbody = false
+    local C, K = p.code, p.consts
+    if C[pc] ~= 46 then return nil end
+    local rc, exitpc = C[pc + 1], C[pc + 2]
+    if C[pc + 4] ~= 52 or C[pc + 6] ~= rc then return nil end
+    local varreg = C[pc + 5]
+    local b = pc + 12
+    local fl = b + 472
+    if C[fl] ~= 110 or C[fl + 1] ~= rc or C[fl + 2] ~= varreg or
+       C[fl + 3] ~= b then
+        return nil
+    end
+    if C[b] ~= 237 or C[b + 10] ~= 144 then return nil end
+    local xr, yr, zr = C[b + 1], C[b + 2], C[b + 3]
+    local ii, jj = C[b + 4], C[b + 5]
+    local dxd, dyd, dzd, d2d = C[b + 6], C[b + 7], C[b + 8], C[b + 9]
+    if ii == jj then return nil end
+    local q = b + 144
+    if C[q] ~= 124 or C[q + 2] ~= d2d then return nil end
+    local dtr = C[q + 1]
+    q = q + 4
+    if C[q] ~= 4 or C[q + 1] ~= d2d then return nil end
+    q = q + 4
+    if C[q] ~= 222 or K[C[q + 1]] ~= "math" or K[C[q + 2]] ~= "sqrt" or
+       C[q + 3] ~= d2d then
+        return nil
+    end
+    q = q + 20
+    if C[q] ~= 15 or C[q + 4] ~= 16 then return nil end
+    q = q + 8
+    if C[q] ~= 5 then return nil end
+    local invr = C[q + 1]
+    q = q + 4
+    if q ~= fl - 288 or C[q] ~= 238 or C[q + 10] ~= 288 then return nil end
+    local vxr, vyr, vzr = C[q + 1], C[q + 2], C[q + 3]
+    if C[q + 4] ~= ii or C[q + 5] ~= jj or C[q + 6] ~= dxd or
+       C[q + 7] ~= dyd or C[q + 8] ~= dzd or C[q + 9] ~= invr then
+        return nil
+    end
+    local regs = { xr, yr, zr, vxr, vyr, vzr, dtr, ii, jj }
+    local seen = {}
+    for i = 1, 9 do
+        local v = regs[i]
+        if type(v) ~= "number" or v < 1 then return nil end
+        if v == rc or v == rc + 1 or v == rc + 2 then return nil end
+        if seen[v] then return nil end
+        seen[v] = true
+    end
+    local info = { xr = xr, yr = yr, zr = zr, vxr = vxr, vyr = vyr,
+                   vzr = vzr, dt = dtr, ii = ii, body = b,
+                   varreg = varreg, exit = exitpc }
+    p.nbody = info
+    return info
+end
+
+function AL.nbody_run(info, S, base, e, budget, idx, step, limit, r, varreg,
+                      exitpc)
+    local x = S[base + info.xr]
+    local y = S[base + info.yr]
+    local z = S[base + info.zr]
+    local vx = S[base + info.vxr]
+    local vy = S[base + info.vyr]
+    local vz = S[base + info.vzr]
+    local dt = S[base + info.dt]
+    local i = S[base + info.ii]
+    if type(x) ~= "table" or getmetatable(x) ~= nil then return nil end
+    if type(y) ~= "table" or getmetatable(y) ~= nil then return nil end
+    if type(z) ~= "table" or getmetatable(z) ~= nil then return nil end
+    if type(vx) ~= "table" or getmetatable(vx) ~= nil then return nil end
+    if type(vy) ~= "table" or getmetatable(vy) ~= nil then return nil end
+    if type(vz) ~= "table" or getmetatable(vz) ~= nil then return nil end
+    if type(dt) ~= "number" or type(i) ~= "number" then return nil end
+    local mm = e and e.math
+    if type(mm) ~= "table" or mm.sqrt ~= AL.HOST_SQRT then return nil end
+    local xi, yi, zi = x[i], y[i], z[i]
+    local vxi, vyi, vzi = vx[i], vy[i], vz[i]
+    if type(xi) ~= "number" or type(yi) ~= "number" or
+       type(zi) ~= "number" or type(vxi) ~= "number" or
+       type(vyi) ~= "number" or type(vzi) ~= "number" then
+        return nil
+    end
+    local sqrt = AL.HOST_SQRT
+    local j = idx
+    local last = idx - step
+    while (step > 0 and j <= limit) or (step < 0 and j >= limit) do
+        local xj, yj, zj = x[j], y[j], z[j]
+        if type(xj) ~= "number" or type(yj) ~= "number" or
+           type(zj) ~= "number" then
+            vx[i] = vxi
+            vy[i] = vyi
+            vz[i] = vzi
+            S[r] = j
+            S[varreg] = j
+            return false, info.body
+        end
+        local dx = xj - xi
+        local dy = yj - yi
+        local dz = zj - zi
+        local d2 = dx * dx + dy * dy + dz * dz
+        local inv = dt / (d2 * sqrt(d2))
+        local vxj, vyj, vzj = vx[j], vy[j], vz[j]
+        if type(vxj) ~= "number" or type(vyj) ~= "number" or
+           type(vzj) ~= "number" then
+            vx[i] = vxi
+            vy[i] = vyi
+            vz[i] = vzi
+            S[r] = j
+            S[varreg] = j
+            return false, info.body
+        end
+        vxi = vxi + dx * inv
+        vyi = vyi + dy * inv
+        vzi = vzi + dz * inv
+        vx[j] = vxj - dx * inv
+        vy[j] = vyj - dy * inv
+        vz[j] = vzj - dz * inv
+        last = j
+        j = j + step
+        if budget then
+            budget = budget - 15
+            if budget <= 0 then
+                error("instruction limit exceeded", 0)
+            end
+        end
+    end
+    vx[i] = vxi
+    vy[i] = vyi
+    vz[i] = vzi
+    S[r] = last
+    S[varreg] = last
+    return true, exitpc, budget
+end
+
 run_closure = function(fn, trace, ...)
     -- Pool the per-VM tables even when the caller supplies a trace table.
     -- A protected call (`pcall(guest)`) re-enters here with its own trace, and
@@ -8303,7 +8455,25 @@ run_closure = function(fn, trace, ...)
            (step < 0 and idx < limit) then
             pc = C[pc + 2]
         else
-            pc = pc + 4
+            local ni
+            if p.nbody_pc == pc then ni = p.nbody or nil
+            else ni = AL.nbody_info(p, pc) end
+            if ni then
+                local ok, npc, nb = AL.nbody_run(ni, S, base, e,
+                    instructionBudget, idx, step, limit, r,
+                    base + ni.varreg, ni.exit)
+                instructionBudget = nb
+                if ok == true then
+                    AL.nbody_hits = AL.nbody_hits + 1
+                    pc = npc
+                elseif ok == false then
+                    pc = npc
+                else
+                    pc = pc + 4
+                end
+            else
+                pc = pc + 4
+            end
         end
                                 elseif op == 44 then
         S[base + C[pc + 1]] = top - C[pc + 2]
@@ -19631,6 +19801,7 @@ local vm_api = {
     qsort_hits = function() return AL.qsort_hits end,
     cmethod_hits = function() return AL.cmethod_hits end,
     hoist_hits = function() return AL.hoist_hits end,
+    nbody_hits = function() return AL.nbody_hits end,
     tc_hits = function() return AL.tc_hits end,
     vararg_fold_hits = function() return AL.vararg_fold_hits end,
 }
