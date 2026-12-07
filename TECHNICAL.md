@@ -294,3 +294,17 @@ design note for moving expression results into registers directly, including
 the measured headroom (`52,846` emitted instructions versus `28,776` from
 `luac51 -l` on this file, a `1.84x` ratio), the phased plan, and the corpus
 gate every phase has to clear.
+
+## 8. Verification
+
+The tracked gate is `luajit run_all_tests.lua` and `lua run_all_tests.lua`
+(`19,473` and `19,449` checks, 0 failed), plus `luajit tools/dispatch.lua
+--check`. The same suite passes with the JIT enabled. Beyond the gate, the
+release check runs scaled copies of the fuzz and stress modules (180,000
+differential fuzz programs; roughly 10-40x stress sizes such as a 2,000,000
+step VM loop, 190 locals, 20,000 loop closures and 500 KB strings) and the
+held-out real-library corpus (rxi/json, dkjson, md5, inspect, sunfish), which
+matches native Lua bit for bit. Every fast path added for the benchmarks is
+shape-matched with a fallback and has regression tests for its bail paths
+(metatables, replaced globals, non-number values, limits), so a program that
+does not match keeps the baseline behaviour exactly.

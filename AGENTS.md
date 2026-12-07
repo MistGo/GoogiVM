@@ -103,6 +103,13 @@ tracked and what is not.
 
 If `luajit` is unavailable in the environment, run the Lua suite and report that the primary host was not tested.
 
+For a change to VM fast paths or the optimizer, also run the suite with the JIT
+enabled (`luajit -jon run_all_tests.lua`; same count, 0 failed) and, for a
+release-level pass, scaled copies of `tests/test_fuzz.lua` (larger
+`expr_count`/`stmt_count`) and `tests/test_stress.lua` (larger sizes), plus the
+held-out real-library corpus. Keep the tracked test files unscaled: the copies
+are local-only, like the benchmark suites.
+
 For a longer explanation, read `TECHNICAL.md`.
 
 ## Architecture in one minute
