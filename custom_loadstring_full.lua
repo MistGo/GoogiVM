@@ -2466,11 +2466,63 @@ local function try_whole_loop(S, base, C, pc, r, nvar, K, trace, budget,
     local idx = 0
     local control = S[r + 2]
     whole_loop_hits = whole_loop_hits + 1
-    -- Tight path for `acc = acc + <value>` / `acc = acc + <index>` over an
-    -- array-like target: one array read, one type check and one add per
-    -- element instead of the generic per-iteration shape dispatch. A
-    -- non-number value leaves the pc on the body so the ordinary iteration
-    -- (and its error) runs.
+    -- Tight path for `acc = acc + <value|index>` over an array-like target
+    -- (the generic per-iteration shape dispatch is skipped). A non-number
+    -- value leaves the pc on the body so the ordinary iteration runs.
+    if shape == "acc" and kind == 13 and acc_ok and is_next and
+       (mode == "value" or mode == "index") then
+        local acc2 = acc
+        local k, v = next(t, control)
+        trace[1] = pc
+        if mode == "index" then
+            while k ~= nil do
+                if type(k) ~= "number" then
+                    S[dest] = acc2
+                    S[r + 2] = k
+                    S[r + 3] = k
+                    if nvar == 2 then S[r + 4] = v end
+                    trace[1] = body
+                    return budget, nil, body
+                end
+                trace[1] = body
+                acc2 = acc2 + k
+                if budget then
+                    budget = budget - 1
+                    if budget <= 0 then
+                        error("instruction limit exceeded", 0)
+                    end
+                end
+                control = k
+                trace[1] = pc
+                k, v = next(t, control)
+            end
+        else
+            while k ~= nil do
+                if type(v) ~= "number" then
+                    S[dest] = acc2
+                    S[r + 2] = k
+                    S[r + 3] = k
+                    if nvar == 2 then S[r + 4] = v end
+                    trace[1] = body
+                    return budget, nil, body
+                end
+                trace[1] = body
+                acc2 = acc2 + v
+                if budget then
+                    budget = budget - 1
+                    if budget <= 0 then
+                        error("instruction limit exceeded", 0)
+                    end
+                end
+                control = k
+                trace[1] = pc
+                k, v = next(t, control)
+            end
+        end
+        S[dest] = acc2
+        S[r + 2] = control
+        return budget, exit_pc
+    end
     if shape == "acc" and kind == 13 and acc_ok and not is_next and
        (mode == "value" or mode == "index") then
         local acc2 = acc
