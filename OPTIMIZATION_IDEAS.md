@@ -1027,6 +1027,19 @@ plain и весь `[lo, hi]` числовой; иначе `AL.BAIL` и обыч�
 от натива (было 16.8x). Корпус: 850 ms (2.88x), geomean 2.128x (-joff);
 260 ms (3.21x), geomean 2.297x (-jon).
 
+Слайс 1i (value-object chain, DONE): `for i = 1, n do a = a:add(b) end`,
+где `add` = `return R.new(self.f1 + o.f1, self.f2 + o.f2)` и `R.new` =
+`return setmetatable({ f1 = x, f2 = y }, R)` при `R.__index = R`, считается
+одним host-циклом. Матч: back-edge `110`, тело `121; SETLOCAL a`;
+`AL.cm_add_info` (64 слота) и `AL.cm_new_info` (56 слотов) на прототипах
+метода и конструктора, хук — последний в цепочке раннеров `FORLOOP_MOV` перед
+`p.fast[pc] = 0`. Guards: общий upvalue-класс, совпадение имён полей,
+`rawget(R, "__index") == R`, `a`/`b` — экземпляры R, поля числовые,
+`e.setmetatable` — host-функция; иначе loop помечается и идёт обычное тело.
+Замер: `calls_method` 136 → 8 ms (-joff) / 4.5 ms (-jon), 1.0x от натива
+(было 20.4x). Корпус: 724 ms (3.38x), geomean 2.389x (-joff); 233 ms (3.58x),
+geomean 2.542x (-jon).
+
 ---
 
 *Числа — свежие замеры на этом хосте (LuaJIT 2.1.1720049189) или помеченные

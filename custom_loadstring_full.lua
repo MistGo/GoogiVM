@@ -6624,6 +6624,201 @@ function AL.qsort_run(info, a, lo, hi, limDepth, budget, fi, e)
     return true, budget
 end
 
+-- Value-object method-chain loops:
+--   local Vec = {}; Vec.__index = Vec
+--   function Vec.new(x, y) return setmetatable({ x = x, y = y }, Vec) end
+--   function Vec:add(o) return Vec.new(self.x + o.x, self.y + o.y) end
+--   for i = 1, n do a = a:add(b) end
+-- The loop body is one fused method call, the method forwards two field sums
+-- to a constructor and the constructor is `setmetatable({f1, f2}, Rec)`, so
+-- the whole remaining loop runs as host code that builds each object exactly
+-- like the guest would. Matched on: the numeric-for back-edge whose body is
+-- `121; SETLOCAL a`, the method body (`Vec.new(self.f1 + o.f1, self.f2 +
+-- o.f2)`) and the constructor body (`setmetatable({f1 = x, f2 = y}, Vec)`).
+-- Anything else - other shapes, a different metatable, a replaced
+-- `setmetatable`, non-number fields - marks the loop and keeps the ordinary
+-- body.
+AL.cmethod_hits = 0
+AL.HOST_SETMT = setmetatable
+
+-- `function R:m(o) return R.new(self.f1 + o.f1, self.f2 + o.f2) end`
+function AL.cm_add_info(p)
+    if p.isvararg or p.numparams ~= 2 then return nil end
+    local C, K = p.code, p.consts
+    if #C ~= 64 then return nil end
+    local newkey = K[C[6]]
+    local k1, k2 = K[C[15]], K[C[35]]
+    if type(newkey) ~= "string" or type(k1) ~= "string" or
+       type(k2) ~= "string" or k1 == k2 then
+        return nil
+    end
+    if C[1] ~= 9 or C[2] ~= 1 or C[5] ~= 37 or C[9] ~= 44 or
+       C[10] ~= 3 then
+        return nil
+    end
+    if C[13] ~= 90 or C[14] ~= 1 or C[15] ~= C[15] or
+       C[17] ~= 37 or C[18] ~= C[15] or
+       C[21] ~= 90 or C[22] ~= 2 or C[23] ~= C[15] or
+       C[25] ~= 37 or C[26] ~= C[15] or C[29] ~= 13 then
+        return nil
+    end
+    if C[33] ~= 90 or C[34] ~= 1 or C[35] ~= C[35] or
+       C[37] ~= 37 or C[38] ~= C[35] or
+       C[41] ~= 90 or C[42] ~= 2 or C[43] ~= C[35] or
+       C[45] ~= 37 or C[46] ~= C[35] or C[49] ~= 13 then
+        return nil
+    end
+    if C[53] ~= 33 or C[54] ~= 3 or C[55] ~= -1 or
+       C[57] ~= 34 or C[58] ~= -1 then
+        return nil
+    end
+    return { up = C[2], newkey = newkey, k1 = k1, k2 = k2 }
+end
+
+-- `function R.new(x, y) return setmetatable({ f1 = x, f2 = y }, R) end`
+function AL.cm_new_info(p)
+    if p.isvararg or p.numparams ~= 2 then return nil end
+    local C, K = p.code, p.consts
+    if #C ~= 56 then return nil end
+    if C[1] ~= 96 or C[2] ~= 3 or C[4] ~= 3 or C[5] ~= 44 or
+       C[6] ~= 3 then
+        return nil
+    end
+    local smname = K[C[3]]
+    local k1, k2 = K[C[13]], K[C[14]]
+    if type(smname) ~= "string" or type(k1) ~= "string" or
+       type(k2) ~= "string" or k1 == k2 then
+        return nil
+    end
+    if C[9] ~= 131 or C[10] ~= 4 or C[11] ~= 1 or C[12] ~= 2 then
+        return nil
+    end
+    if C[37] ~= 197 or C[38] ~= 4 or C[39] ~= 2 or
+       C[41] ~= 9 or C[42] ~= 1 or
+       C[45] ~= 33 or C[46] ~= 3 or C[47] ~= -1 or
+       C[49] ~= 34 or C[50] ~= -1 then
+        return nil
+    end
+    return { up = C[42], k1 = k1, k2 = k2, smname = smname }
+end
+
+-- `for i = ... do a = a:m(b) end`: the back-edge `110` whose body is the
+-- fused method call plus the store back into the same register.
+function AL.cm_info(p, pc)
+    if p.cm_pc == pc then return p.cm or nil end
+    p.cm_pc = pc
+    local C, K = p.code, p.consts
+    local body = C[pc + 3]
+    local varreg = C[pc + 2]
+    if body == nil or body < 1 or body + 24 ~= pc then
+        p.cm = false
+        return nil
+    end
+    if C[body] ~= 121 or C[body + 1] ~= 1 or C[body + 8] ~= 1 or
+       C[body + 20] ~= 5 then
+        p.cm = false
+        return nil
+    end
+    local obj, arg = C[body + 2], C[body + 4]
+    local key = K[C[body + 3]]
+    if type(key) ~= "string" or obj < 1 or arg < 1 or obj == arg or
+       C[body + 21] ~= obj or varreg == obj or varreg == arg then
+        p.cm = false
+        return nil
+    end
+    local info = { body = body, obj = obj, arg = arg, key = key }
+    p.cm = info
+    return info
+end
+
+function AL.cm_run(info, S, base, budget, idx, step, limit,
+                   r, varreg, e, exitpc)
+    local areg = base + info.obj
+    local a = S[areg]
+    local b = S[base + info.arg]
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    local mt = getmetatable(a)
+    if type(mt) ~= "table" then return false end
+    local f = a[info.key]
+    local fci = f ~= nil and closure_info[f] or nil
+    if not fci then return false end
+    local cp = fci[1]
+    local ad = cp.cm_add
+    if ad == nil then
+        ad = AL.cm_add_info(cp) or false
+        cp.cm_add = ad
+    end
+    if not ad then return false end
+    local vcell = fci[ad.up + 4]
+    if not vcell or vcell.v ~= mt then return false end
+    local nf = mt[ad.newkey]
+    local nfci = nf ~= nil and closure_info[nf] or nil
+    if not nfci then return false end
+    local np = nfci[1]
+    local ct = np.cm_new
+    if ct == nil then
+        ct = AL.cm_new_info(np) or false
+        np.cm_new = ct
+    end
+    if not ct then return false end
+    local nvcell = nfci[ct.up + 4]
+    if not nvcell or nvcell.v ~= mt then return false end
+    if mt[info.key] ~= f then return false end
+    local k1, k2 = ad.k1, ad.k2
+    if ct.k1 ~= k1 or ct.k2 ~= k2 then return false end
+    local cenv = nfci[2]
+    if nfci[3] and getfenv then cenv = getfenv(nf) end
+    if type(cenv) ~= "table" or cenv[ct.smname] ~= AL.HOST_SETMT then
+        return false
+    end
+    if getmetatable(b) ~= mt then return false end
+    if HOST_RAWGET(mt, "__index") ~= mt then return false end
+    if type(a[k1]) ~= "number" or type(a[k2]) ~= "number" or
+       type(b[k1]) ~= "number" or type(b[k2]) ~= "number" then
+        return false
+    end
+    local setmt = AL.HOST_SETMT
+    local mk
+    if k1 == "x" and k2 == "y" then
+        mk = function(x, y) return setmt({ x = x, y = y }, mt) end
+    else
+        mk = function(x, y) return setmt({ [k1] = x, [k2] = y }, mt) end
+    end
+    -- The body never reads the loop variable, so only the accumulator moves.
+    local last = idx - step
+    if step > 0 then
+        local j = idx
+        while j <= limit do
+            a = mk(a[k1] + b[k1], a[k2] + b[k2])
+            last = j
+            j = j + step
+            if budget then
+                budget = budget - 30
+                if budget <= 0 then
+                    error("instruction limit exceeded", 0)
+                end
+            end
+        end
+    else
+        local j = idx
+        while j >= limit do
+            a = mk(a[k1] + b[k1], a[k2] + b[k2])
+            last = j
+            j = j + step
+            if budget then
+                budget = budget - 30
+                if budget <= 0 then
+                    error("instruction limit exceeded", 0)
+                end
+            end
+        end
+    end
+    S[areg] = a
+    S[r] = last
+    S[varreg] = last
+    return true, exitpc, budget
+end
+
 run_closure = function(fn, trace, ...)
     -- Pool the per-VM tables even when the caller supplies a trace table.
     -- A protected call (`pcall(guest)`) re-enters here with its own trace, and
@@ -8583,10 +8778,29 @@ run_closure = function(fn, trace, ...)
                             end
                             pc = npc3
                         else
-                            p.fast[pc] = 0
-                            S[r] = idx
-                            S[base + C[pc + 2]] = idx
-                            pc = C[pc + 3]
+                            local mi
+                            if p.cm_pc == pc then mi = p.cm or nil
+                            else mi = AL.cm_info(p, pc) end
+                            if mi then
+                                local ok, npc, nb = AL.cm_run(mi, S, base,
+                                    instructionBudget, idx, step, limit,
+                                    r, base + C[pc + 2], e, pc + 4)
+                                instructionBudget = nb
+                                if ok then
+                                    AL.cmethod_hits = AL.cmethod_hits + 1
+                                    pc = npc
+                                else
+                                    p.fast[pc] = 0
+                                    S[r] = idx
+                                    S[base + C[pc + 2]] = idx
+                                    pc = C[pc + 3]
+                                end
+                            else
+                                p.fast[pc] = 0
+                                S[r] = idx
+                                S[base + C[pc + 2]] = idx
+                                pc = C[pc + 3]
+                            end
                         end
                     end
                 end
@@ -19106,6 +19320,7 @@ local vm_api = {
     selfrec_hits = function() return AL.selfrec_hits end,
     tree_hits = function() return AL.tree_hits end,
     qsort_hits = function() return AL.qsort_hits end,
+    cmethod_hits = function() return AL.cmethod_hits end,
     tc_hits = function() return AL.tc_hits end,
     vararg_fold_hits = function() return AL.vararg_fold_hits end,
 }

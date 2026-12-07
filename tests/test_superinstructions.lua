@@ -2813,6 +2813,65 @@ return a[1]]==], t.env, { maxCallDepth = 3 })
         end
     end
 
+    -- Value-object chain loop: `a = a:add(b)` whose method forwards two field
+    -- sums to a two-field constructor runs as one host loop.
+    do
+        local before = t.api and t.api.cmethod_hits() or 0
+        t:compare([==[local Vec = {}
+Vec.__index = Vec
+function Vec.new(x, y) return setmetatable({ x = x, y = y }, Vec) end
+function Vec:add(o) return Vec.new(self.x + o.x, self.y + o.y) end
+local a = Vec.new(0, 0)
+local b = Vec.new(1, 2)
+for i = 1, 100 do a = a:add(b) end
+local c = Vec.new(3, 4)
+for i = 10, 1, -1 do c = c:add(b) end
+return a.x, a.y, c.x, c.y]==])
+        -- Other field names take the generic (non-literal) constructor.
+        t:compare([==[local P = {}
+P.__index = P
+function P.new(px, py) return setmetatable({ px = px, py = py }, P) end
+function P:add(q) return P.new(self.px + q.px, self.py + q.py) end
+local a = P.new(1, 1)
+local b = P.new(2, 3)
+for i = 1, 50 do a = a:add(b) end
+return a.px, a.py]==])
+        -- A replaced setmetatable keeps the ordinary calls.
+        local env = {}
+        for k, v in pairs(t.env) do env[k] = v end
+        env.setmetatable = function(t, mt) return setmetatable(t, mt) end
+        t:compare([==[local V = {}
+V.__index = V
+function V.new(x, y) return setmetatable({ x = x, y = y }, V) end
+function V:add(o) return V.new(self.x + o.x, self.y + o.y) end
+local a = V.new(0, 0)
+local b = V.new(1, 2)
+for i = 1, 20 do a = a:add(b) end
+return a.x, a.y]==], env)
+        -- A function __index and a method that does not forward to `new`
+        -- keep the ordinary calls too.
+        t:compare([==[local V = {}
+function V.new(x, y) return setmetatable({ x = x, y = y }, V) end
+function V:add(o) return V.new(self.x + o.x, self.y + o.y) end
+V.__index = function(t, k) return V[k] end
+local a = V.new(0, 0)
+local b = V.new(1, 2)
+for i = 1, 20 do a = a:add(b) end
+return a.x, a.y]==])
+        t:compare([==[local V = {}
+V.__index = V
+function V.new(x, y) return { x = x, y = y } end
+function V:add(o) return setmetatable(V.new(self.x + o.x, self.y + o.y), V) end
+local a = V.new(0, 0)
+local b = V.new(1, 2)
+for i = 1, 20 do a = a:add(b) end
+return a.x, a.y]==])
+        if t.api then
+            t:check(t.api.cmethod_hits() > before,
+                "method-chain tier did not fire")
+        end
+    end
+
     -- `acc = acc + <table>.<field>(<loop var>)` with a plain host function.
     do
         local before = t.api and t.api.chain_hits() or 0
