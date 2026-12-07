@@ -59,6 +59,7 @@ The test harness may use `loadstring`/`load`, `os.clock`, `print`, and `dofile`.
 | `tests/helpers.lua` | Shared test harness |
 | `tests/test_*.lua` | Test modules; `test_limits.lua` covers budgets and native-fenv rejection |
 | `README.md` | User docs |
+| `CHANGELOG.md` | Release notes (Keep a Changelog); the release body is copied from here |
 | `TECHNICAL.md` | Short implementation guide |
 | `REGISTER_CODEGEN.md` | Design note for the planned register-based emitter |
 | `HYBRID.md` | Hybrid tier design: baseline, superblocks, function templates, coverage gate |
@@ -172,6 +173,26 @@ Preserve register-collision checks. Do not treat captured locals as plain regist
 - [ ] Peephole jump targets, dead slots, and skip lengths are correct.
 - [ ] `luajit tools/dispatch.lua --check` passes.
 - [ ] `README.md` updated if behavior changed.
+
+## Releases
+
+Releases are cut from `main` only, on a green gate and a clean tree. Tags are
+annotated `vMAJOR.MINOR.PATCH` (semver); `0.x` may still change the public API.
+
+1. Run the Definition of done commands (both hosts, `-jon`, `--check`) and, for
+   VM or optimizer changes, the release-level pass described in Commands.
+2. Move the `CHANGELOG.md` entries from `Unreleased` into a new
+   `[x.y.z] - YYYY-MM-DD` section and point the compare links at the new tag.
+3. Bump `vm_api.version` in `custom_loadstring_full.lua` to `x.y.z`.
+4. Commit the release notes and the version (`docs: release x.y.z`), then tag
+   and push: `git tag -a vx.y.z -m "GoogiVM x.y.z"`, `git push origin main`,
+   `git push origin vx.y.z`.
+5. Publish a GitHub release for the tag: body = the CHANGELOG section, assets =
+   `custom_loadstring_full.lua` plus its SHA-256 (the single file is the whole
+   runtime).
+6. Verify the published artifact: clone the tag into a scratch directory, run
+   `luajit run_all_tests.lua` there, and compare the asset hash with the tagged
+   file (the repository stores LF line endings).
 
 ## License
 
