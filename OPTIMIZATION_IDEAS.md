@@ -1040,6 +1040,24 @@ plain и весь `[lo, hi]` числовой; иначе `AL.BAIL` и обыч�
 (было 20.4x). Корпус: 724 ms (3.38x), geomean 2.389x (-joff); 233 ms (3.58x),
 geomean 2.542x (-jon).
 
+Слайс 1j (мелкие циклы + host entry, DONE):
+- `acc = acc + sum(k1..kn)` с константными аргументами и каноническим
+  vararg-sum — вызов инвариантен, считается один раз (`AL.hoist_info`/
+  `AL.hoist_run`); `varargs` 82 → 1.5 ms.
+- `try_whole_loop`: тугой цикл для `acc = acc + <value|index>` по массиву;
+  `ipairs_loop` 31 → 21 ms.
+- nbody-ядро: матч на `FORPREP` (`237` + `math.sqrt` + `238`), host-цикл с
+  выносом `x[i]/y[i]/z[i]` и трёх аккумуляторов; `nbody_lite` 74 → 53 ms,
+  результаты бит-в-бит.
+- `FORLOOP_ADD_INDEX`: аккумулятор в локальной переменной; `memory_array`
+  48 → 46 ms.
+- host entry: `host_fast` готовит `cp.host_fast_code` (чистое сравнение двух
+  параметров — inline) или `cp.host_fast_shape_fn` (trampoline к
+  `host_shape_run`) после первого полностью проверенного вызова;
+  `sort_comparator` 68 → 29 ms, `metatable_add` 17 → 15 ms.
+Корпус после 1j: сумма 578 ms (4.24x), geomean 3.061x (-joff); 206 ms
+(4.05x), geomean 3.216x (-jon).
+
 ---
 
 *Числа — свежие замеры на этом хосте (LuaJIT 2.1.1720049189) или помеченные

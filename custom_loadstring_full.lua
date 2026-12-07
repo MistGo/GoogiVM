@@ -9498,7 +9498,39 @@ run_closure = function(fn, trace, ...)
                 trace[1] = b
                 local j = idx
                 local last = idx - step
-                if step > 0 then
+                if kr == var then
+                    -- `acc = acc + t[i]`: the accumulator and the table are
+                    -- loop invariant, so both live in locals.
+                    local acc = S[a]
+                    local tt = S[bt]
+                    if step > 0 then
+                        while j <= limit do
+                            if instructionBudget then
+                                instructionBudget = instructionBudget - 1
+                                if instructionBudget <= 0 then
+                                    error("instruction limit exceeded", 0)
+                                end
+                            end
+                            acc = acc + tt[j]
+                            last = j
+                            j = j + step
+                        end
+                    else
+                        while j >= limit do
+                            if instructionBudget then
+                                instructionBudget = instructionBudget - 1
+                                if instructionBudget <= 0 then
+                                    error("instruction limit exceeded", 0)
+                                end
+                            end
+                            acc = acc + tt[j]
+                            last = j
+                            j = j + step
+                        end
+                    end
+                    S[a] = acc
+                    S[var] = last
+                elseif step > 0 then
                     while j <= limit do
                         if instructionBudget then
                             instructionBudget = instructionBudget - 1

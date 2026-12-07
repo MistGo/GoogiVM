@@ -94,9 +94,9 @@ LuaJIT is the runtime target; the PUC 5.1 and 5.4 runs are the semantic referenc
 
 Expected baseline:
 
-- LuaJIT: 19,461 checks, 0 failed.
+- LuaJIT: 19,468 checks, 0 failed.
 - PUC 5.1: not re-run on this host; with 5.1 semantics the count is expected to match LuaJIT. Record the measured number when a `lua5.1` binary is available.
-- Lua 5.4: 19,437 checks, 0 failed.
+- Lua 5.4: 19,444 checks, 0 failed.
 
 Benchmark suites and reports are local-only; see `tools/README.md` for what is
 tracked and what is not.
