@@ -2993,6 +2993,56 @@ return ok, type(err) == "string" and err:find("arithmetic", 1, true) ~= nil]==])
         end
     end
 
+    -- Matrix multiply inner loop: `s = s + a[i][k] * b[k][j]` runs as one
+    -- host loop with `a[i]` hoisted.
+    do
+        t:compare([==[return (function()
+    local N = 8
+    local a, b, c = {}, {}, {}
+    for i = 1, N do
+        a[i], b[i], c[i] = {}, {}, {}
+        for j = 1, N do
+            a[i][j] = i + j
+            b[i][j] = i - j
+            c[i][j] = 0
+        end
+    end
+    for i = 1, N do
+        for j = 1, N do
+            local s = 0
+            for k = 1, N do s = s + a[i][k] * b[k][j] end
+            c[i][j] = s
+        end
+    end
+    return c[1][1], c[N][N], c[3][5]
+end)()]==])
+        -- A non-number element keeps the guest arithmetic error.
+        t:compare([==[return (function()
+    local N = 3
+    local a, b, c = {}, {}, {}
+    for i = 1, N do
+        a[i], b[i], c[i] = {}, {}, {}
+        for j = 1, N do
+            a[i][j] = i + j
+            b[i][j] = i - j
+            c[i][j] = 0
+        end
+    end
+    a[2][2] = "x"
+    local ok, err = pcall(function()
+        for i = 1, N do
+            for j = 1, N do
+                local s = 0
+                for k = 1, N do s = s + a[i][k] * b[k][j] end
+                c[i][j] = s
+            end
+        end
+        return c[N][N]
+    end)
+    return ok, type(err) == "string" and err:find("arithmetic", 1, true) ~= nil
+end)()]==])
+    end
+
     -- `acc = acc + <table>.<field>(<loop var>)` with a plain host function.
     do
         local before = t.api and t.api.chain_hits() or 0

@@ -13191,12 +13191,69 @@ run_closure = function(fn, trace, ...)
         local k2 = S[base + C[pc + 6]]
         local j = S[base + C[pc + 7]]
         local accv = S[acc]
-        local x = t1[i][k1]
-        local y = t2[k2][j]
-        S[acc] = accv + x * y
         local r = base + C[pc + 8]
         local step = S[r + 2]
         local limit = S[r + 1]
+        -- Plain numeric arrays: run the remaining `acc + t1[i][k] * t2[k][j]`
+        -- iterations in host code, with `t1[i]` hoisted. The accumulator and
+        -- the loop registers end up exactly where the fused body leaves them;
+        -- a non-table or non-number read writes the accumulated value back and
+        -- lets the ordinary body (with its error) run that iteration.
+        local matrix_done = false
+        if type(accv) == "number" and type(t1) == "table" and
+           type(t2) == "table" and getmetatable(t1) == nil and
+           getmetatable(t2) == nil and type(i) == "number" and
+           type(j) == "number" and C[pc + 5] == C[pc + 9] and
+           C[pc + 6] == C[pc + 9] then
+            local row = t1[i]
+            if type(row) == "table" and getmetatable(row) == nil then
+                local k = S[r]
+                while true do
+                    local row2 = t2[k]
+                    if type(row2) ~= "table" or getmetatable(row2) ~= nil then
+                        break
+                    end
+                    local x = row[k]
+                    local y = row2[j]
+                    if type(x) ~= "number" or type(y) ~= "number" then
+                        break
+                    end
+                    accv = accv + x * y
+                    local idx = k + step
+                    if (step > 0 and idx <= limit) or
+                       (step < 0 and idx >= limit) then
+                        k = idx
+                        if instructionBudget then
+                            instructionBudget = instructionBudget - 1
+                            if instructionBudget <= 0 then
+                                error("instruction limit exceeded", 0)
+                            end
+                        end
+                    else
+                        S[acc] = accv
+                        S[r] = idx
+                        S[base + C[pc + 9]] = idx
+                        pc = pc + C[pc + 11]
+                        matrix_done = true
+                        break
+                    end
+                end
+                if not matrix_done then
+                    -- A read was not a numeric table element: keep the
+                    -- accumulator and the loop index so the fitted body below
+                    -- raises the guest error for this iteration.
+                    S[acc] = accv
+                    S[r] = k
+                    S[base + C[pc + 9]] = k
+                    k1 = k
+                    k2 = k
+                end
+            end
+        end
+        if not matrix_done then
+        local x = t1[i][k1]
+        local y = t2[k2][j]
+        S[acc] = accv + x * y
         local idx = S[r] + step
         if (step > 0 and idx <= limit) or
            (step < 0 and idx >= limit) then
@@ -13206,6 +13263,7 @@ run_closure = function(fn, trace, ...)
             if nxt ~= pc then pc = nxt end
         else
             pc = pc + C[pc + 11]
+        end
         end
                                 elseif op == 237 then
         -- `dx = x[j] - x[i]`,
