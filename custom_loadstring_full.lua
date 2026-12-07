@@ -6452,6 +6452,178 @@ function AL.tree_run(info, x, limDepth, budget, fi)
     return v, budget
 end
 
+-- Quicksort tier: the canonical Hoare partition function
+--   local function qsort(a, lo, hi)
+--     if lo >= hi then return end
+--     local p = a[math.floor((lo + hi) / 2)]
+--     local i, j = lo, hi
+--     while i <= j do
+--       while a[i] < p do i = i + 1 end
+--       while a[j] > p do j = j - 1 end
+--       if i <= j then
+--         a[i], a[j] = a[j], a[i]
+--         i, j = i + 1, j - 1
+--       end
+--     end
+--     qsort(a, lo, j)
+--     qsort(a, i, hi)
+--   end
+-- runs as one host loop over an explicit stack (the same depth-first order
+-- as the recursion, so errors and the array state match). It is matched on
+-- the whole optimized body: the `lo >= hi` guard, the `math.floor((lo+hi)/2)`
+-- pivot, the two folded scans (`220`), the swap (`186`), the increments and
+-- the two `122` self calls. The table must be plain and every element in
+-- [lo, hi] numeric before anything is written; otherwise AL.BAIL leaves the
+-- guest path (and its errors) untouched.
+AL.qsort_hits = 0
+AL.HOST_FLOOR = math.floor
+
+function AL.qsort_info(p)
+    if p.isvararg or p.numparams ~= 3 then return nil end
+    local C, K = p.code, p.consts
+    if #C ~= 364 then return nil end
+    if K[1] ~= "math" or K[2] ~= "floor" or K[3] ~= 2 or K[4] ~= 1 then
+        return nil
+    end
+    if C[1] ~= 151 or C[2] ~= 2 or C[3] ~= 3 or C[4] ~= 21 or
+       C[5] ~= 28 or C[17] ~= 34 or C[18] ~= 0 then
+        return nil
+    end
+    if C[21] ~= 4 or C[22] ~= 1 or C[25] ~= 191 or C[26] ~= 1 or
+       C[27] ~= 2 or C[33] ~= 44 or C[34] ~= 4 or C[37] ~= 58 or
+       C[38] ~= 2 or C[39] ~= 3 then
+        return nil
+    end
+    if C[49] ~= 166 or C[50] ~= 3 or C[57] ~= 33 or C[58] ~= 4 or
+       C[59] ~= 1 or C[61] ~= 38 or C[65] ~= 5 or C[66] ~= 4 then
+        return nil
+    end
+    if C[69] ~= 240 or C[70] ~= 2 or C[71] ~= 3 or C[72] ~= 6 or
+       C[73] ~= 5 then
+        return nil
+    end
+    if C[85] ~= 151 or C[86] ~= 5 or C[87] ~= 6 or C[88] ~= 309 or
+       C[89] ~= 26 then
+        return nil
+    end
+    if C[101] ~= 220 or C[102] ~= 1 or C[103] ~= 5 or C[104] ~= 4 or
+       C[105] ~= 25 or C[106] ~= 145 or C[107] ~= 4 or C[108] ~= 13 then
+        return nil
+    end
+    if C[145] ~= 220 or C[146] ~= 1 or C[147] ~= 6 or C[148] ~= 4 or
+       C[149] ~= 27 or C[150] ~= 189 or C[151] ~= 4 or C[152] ~= 14 then
+        return nil
+    end
+    if C[189] ~= 151 or C[190] ~= 5 or C[191] ~= 6 or C[192] ~= 305 or
+       C[193] ~= 26 then
+        return nil
+    end
+    if C[205] ~= 186 or C[206] ~= 1 or C[207] ~= 5 or C[208] ~= 6 then
+        return nil
+    end
+    if C[269] ~= 59 or C[270] ~= 5 or C[271] ~= 4 or C[281] ~= 155 or
+       C[282] ~= 6 or C[283] ~= 4 or C[285] ~= 14 then
+        return nil
+    end
+    if C[297] ~= 5 or C[298] ~= 5 or C[301] ~= 197 or C[302] ~= 7 or
+       C[303] ~= 4 then
+        return nil
+    end
+    if C[305] ~= 170 or C[306] ~= 5 or C[307] ~= 6 or C[308] ~= 101 or
+       C[309] ~= 197 or C[310] ~= 7 or C[311] ~= 4 then
+        return nil
+    end
+    if C[313] ~= 122 or C[314] ~= 2 or C[315] ~= 1 or C[316] ~= 3 or
+       C[317] ~= 0 or C[318] ~= 1 or C[319] ~= 2 or C[320] ~= 6 then
+        return nil
+    end
+    if C[337] ~= 122 or C[338] ~= 2 or C[339] ~= 1 or C[340] ~= 3 or
+       C[341] ~= 0 or C[342] ~= 1 or C[343] ~= 5 or C[344] ~= 3 then
+        return nil
+    end
+    if C[361] ~= 34 or C[362] ~= 0 then return nil end
+    return { up = C[315] }
+end
+
+-- Guard + run for both call forms: the callee's own upvalue must hold the
+-- callee (so the recursive calls inside the template land on the same
+-- closure) and the caller must not be qsort itself.
+function AL.qsort_try(q, fci, f, a1, a2, a3, limDepth, budget, fi, e)
+    local cell = fci[q.up + 4]
+    if not cell or cell.v ~= f then return false end
+    local ok, nb = AL.qsort_run(q, a1, a2, a3, limDepth, budget, fi, e)
+    if ok ~= true then return false end
+    AL.qsort_hits = AL.qsort_hits + 1
+    return true, nb
+end
+
+function AL.qsort_run(info, a, lo, hi, limDepth, budget, fi, e)
+    local b0 = budget
+    if type(a) ~= "table" or getmetatable(a) ~= nil then
+        return AL.BAIL, b0
+    end
+    if type(lo) ~= "number" or type(hi) ~= "number" or
+       lo % 1 ~= 0 or hi % 1 ~= 0 then
+        return AL.BAIL, b0
+    end
+    local mm = e and e.math
+    if type(mm) ~= "table" or mm.floor ~= AL.HOST_FLOOR then
+        return AL.BAIL, b0
+    end
+    if hi > lo then
+        if hi - lo > 4000000 then return AL.BAIL, b0 end
+        for k = lo, hi do
+            if type(a[k]) ~= "number" then return AL.BAIL, b0 end
+        end
+    end
+    local floor = AL.HOST_FLOOR
+    local stack = {}
+    local sp = 1
+    stack[1] = lo
+    stack[2] = hi
+    stack[3] = 1
+    while sp > 0 do
+        local at = sp * 3
+        local lo2 = stack[at - 2]
+        local hi2 = stack[at - 1]
+        local depth = stack[at]
+        sp = sp - 1
+        if limDepth and fi + depth - 1 >= limDepth then
+            error("stack overflow", 0)
+        end
+        if lo2 < hi2 then
+            local p = a[floor((lo2 + hi2) / 2)]
+            local i, j = lo2, hi2
+            while i <= j do
+                while a[i] < p do i = i + 1 end
+                while a[j] > p do j = j - 1 end
+                if i <= j then
+                    local t = a[i]
+                    a[i] = a[j]
+                    a[j] = t
+                    i = i + 1
+                    j = j - 1
+                end
+                if budget then
+                    budget = budget - 16
+                    if budget <= 0 then
+                        error("instruction limit exceeded", 0)
+                    end
+                end
+            end
+            sp = sp + 1
+            stack[sp * 3 - 2] = i
+            stack[sp * 3 - 1] = hi2
+            stack[sp * 3] = depth + 1
+            sp = sp + 1
+            stack[sp * 3 - 2] = lo2
+            stack[sp * 3 - 1] = j
+            stack[sp * 3] = depth + 1
+        end
+    end
+    return true, budget
+end
+
 run_closure = function(fn, trace, ...)
     -- Pool the per-VM tables even when the caller supplies a trace table.
     -- A protected call (`pcall(guest)`) re-enters here with its own trace, and
@@ -6971,6 +7143,25 @@ run_closure = function(fn, trace, ...)
                             for j = 2, nres do S[ret_sp + j] = nil end
                             top = ret_sp + nres
                         end
+                        pc = pc + 4
+                        t2_done = true
+                    end
+                end
+            end
+            if not t2_done and not tail and cp ~= p and nargs == 3 and
+               nres == 0 then
+                local q = cp.qsort
+                if q == nil then
+                    q = AL.qsort_info(cp)
+                    cp.qsort = q or false
+                end
+                if q then
+                    local ok, nb = AL.qsort_try(q, fci, f, S[fpos + 1],
+                        S[fpos + 2], S[fpos + 3], limDepth,
+                        instructionBudget, fi, e)
+                    if ok then
+                        instructionBudget = nb
+                        top = ret_sp
                         pc = pc + 4
                         t2_done = true
                     end
@@ -8839,8 +9030,24 @@ run_closure = function(fn, trace, ...)
         local fci = closure_info[f]
         local t2_done = false
         local cpf = fci and fci[1]
+        if cpf and nargs == 3 and nres == 0 and cpf ~= p then
+            local q = cpf.qsort
+            if q == nil then
+                q = AL.qsort_info(cpf)
+                cpf.qsort = q or false
+            end
+            if q then
+                local ok, nb = AL.qsort_try(q, fci, f, a1, a2, a3, limDepth,
+                    instructionBudget, fi, e)
+                if ok then
+                    instructionBudget = nb
+                    pc = pc + adv
+                    t2_done = true
+                end
+            end
+        end
         local cret
-        if cpf and not cpf.no_fast then
+        if cpf and not cpf.no_fast and not t2_done then
             cret = cpf.crets
             if cret == nil then cret = const_return_info(cpf) end
         end
@@ -18898,6 +19105,7 @@ local vm_api = {
     chain_hits = function() return AL.chain_hits end,
     selfrec_hits = function() return AL.selfrec_hits end,
     tree_hits = function() return AL.tree_hits end,
+    qsort_hits = function() return AL.qsort_hits end,
     tc_hits = function() return AL.tc_hits end,
     vararg_fold_hits = function() return AL.vararg_fold_hits end,
 }

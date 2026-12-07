@@ -2678,6 +2678,141 @@ return make(12)]], {}, { maxInstructions = 1000 })
         end
     end
 
+    -- Quicksort tier: the whole Hoare partition function runs as one host
+    -- loop over an explicit stack (same depth-first order as the recursion).
+    do
+        local before = t.api and t.api.qsort_hits() or 0
+        t:compare([==[local function qsort(a, lo, hi)
+    if lo >= hi then return end
+    local p = a[math.floor((lo + hi) / 2)]
+    local i, j = lo, hi
+    while i <= j do
+        while a[i] < p do i = i + 1 end
+        while a[j] > p do j = j - 1 end
+        if i <= j then
+            a[i], a[j] = a[j], a[i]
+            i, j = i + 1, j - 1
+        end
+    end
+    qsort(a, lo, j)
+    qsort(a, i, hi)
+end
+local a = {}
+for i = 1, 200 do a[i] = (i * 7919) % 1009 end
+qsort(a, 1, 200)
+local out = {}
+for i = 1, 200 do out[i] = a[i] end
+return table.concat(out, ","), a[1], a[200]]==])
+        -- Already sorted, reverse sorted, all equal and a single element.
+        t:compare([==[local function qsort(a, lo, hi)
+    if lo >= hi then return end
+    local p = a[math.floor((lo + hi) / 2)]
+    local i, j = lo, hi
+    while i <= j do
+        while a[i] < p do i = i + 1 end
+        while a[j] > p do j = j - 1 end
+        if i <= j then
+            a[i], a[j] = a[j], a[i]
+            i, j = i + 1, j - 1
+        end
+    end
+    qsort(a, lo, j)
+    qsort(a, i, hi)
+end
+local function sorted(a, n)
+    for i = 2, n do if a[i - 1] > a[i] then return false end end
+    return true
+end
+local a = {}
+for i = 1, 300 do a[i] = i end
+qsort(a, 1, 300)
+local b = {}
+for i = 1, 300 do b[i] = 301 - i end
+qsort(b, 1, 300)
+local c = {}
+for i = 1, 50 do c[i] = 7 end
+qsort(c, 1, 50)
+local d = { 4 }
+qsort(d, 1, 1)
+return sorted(a, 300), sorted(b, 300), c[1], c[50], d[1]]==])
+        -- A non-numeric element keeps the guest comparison error.
+        t:compare([==[local function qsort(a, lo, hi)
+    if lo >= hi then return end
+    local p = a[math.floor((lo + hi) / 2)]
+    local i, j = lo, hi
+    while i <= j do
+        while a[i] < p do i = i + 1 end
+        while a[j] > p do j = j - 1 end
+        if i <= j then
+            a[i], a[j] = a[j], a[i]
+            i, j = i + 1, j - 1
+        end
+    end
+    qsort(a, lo, j)
+    qsort(a, i, hi)
+end
+local ok, err = pcall(qsort, { 3, "x", 1, 2 }, 1, 4)
+return ok, type(err) == "string" and
+    (err:find("compare", 1, true) ~= nil or err:find("index", 1, true) ~= nil)]==])
+        -- A table with a metatable, a replaced math.floor and fractional
+        -- bounds all keep the ordinary path.
+        local env = {}
+        for k, v in pairs(t.env) do env[k] = v end
+        env.math = { floor = function(x) return math.floor(x) end }
+        t:compare([==[local function qsort(a, lo, hi)
+    if lo >= hi then return end
+    local p = a[math.floor((lo + hi) / 2)]
+    local i, j = lo, hi
+    while i <= j do
+        while a[i] < p do i = i + 1 end
+        while a[j] > p do j = j - 1 end
+        if i <= j then
+            a[i], a[j] = a[j], a[i]
+            i, j = i + 1, j - 1
+        end
+    end
+    qsort(a, lo, j)
+    qsort(a, i, hi)
+end
+local a = {}
+for i = 1, 60 do a[i] = (i * 37) % 61 end
+qsort(a, 1, 60)
+local mt = {}
+local b = setmetatable({ 3, 1, 2 }, mt)
+qsort(b, 1, 3)
+return a[1], a[60], b[1], b[3]]==], env)
+        -- A tiny depth limit still raises the guest stack-overflow error.
+        local chunk, cerr = t.custom([==[local function qsort(a, lo, hi)
+    if lo >= hi then return end
+    local p = a[math.floor((lo + hi) / 2)]
+    local i, j = lo, hi
+    while i <= j do
+        while a[i] < p do i = i + 1 end
+        while a[j] > p do j = j - 1 end
+        if i <= j then
+            a[i], a[j] = a[j], a[i]
+            i, j = i + 1, j - 1
+        end
+    end
+    qsort(a, lo, j)
+    qsort(a, i, hi)
+end
+local a = {}
+for i = 1, 300 do a[i] = (i * 7919) % 1009 end
+qsort(a, 1, 300)
+return a[1]]==], t.env, { maxCallDepth = 3 })
+        t:check(chunk ~= nil, "qsort depth compile: " .. tostring(cerr))
+        if chunk then
+            local ok, err = pcall(chunk)
+            t:check(not ok and
+                tostring(err):find("stack overflow", 1, true) ~= nil,
+                "qsort depth limit: " .. tostring(ok) .. " " .. tostring(err))
+        end
+        if t.api then
+            t:check(t.api.qsort_hits() > before, "qsort tier did not fire")
+        end
+    end
+
     -- `acc = acc + <table>.<field>(<loop var>)` with a plain host function.
     do
         local before = t.api and t.api.chain_hits() or 0
