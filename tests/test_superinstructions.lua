@@ -2547,6 +2547,33 @@ return t.x]])
 return sum({ x = 5, y = 6 }) + sum({ x = 7, y = 8 }) ]])
     end
 
+    -- `acc = acc + <table>.<field>(<loop var>)` with a plain host function.
+    do
+        local before = t.api and t.api.chain_hits() or 0
+        t:compare([[local s = 0
+for i = 1, 10 do s = s + math.sqrt(i) end
+return s]])
+        t:compare([[local s = 0
+for i = 1, 10 do s = s + math.abs(-i) end
+return s]])
+        -- A field that is not a plain function (a closure, a special native,
+        -- or a value that does not return a number) keeps the ordinary path.
+        t:compare([[local t = { f = function(x) return x * 2 end }
+local s = 0
+for i = 1, 10 do s = s + t.f(i) end
+return s]])
+        t:compare([[local t = { f = tostring }
+local ok, err = pcall(function()
+    local s = 0
+    for i = 1, 3 do s = s + t.f(i) end
+    return s
+end)
+return ok, type(err) == "string" and err:find("arithmetic", 1, true) ~= nil]])
+        if t.api then
+            t:check(t.api.chain_hits() > before, "native call chain did not fire")
+        end
+    end
+
     -- Pure expression callees run as one host expression, with no frame.
     do
         -- Multi-operator bodies take the expression tree (`x 2 * 1 +`).

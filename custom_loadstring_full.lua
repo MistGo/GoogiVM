@@ -6031,6 +6031,13 @@ function AL.chain_info(p, pc)
             else_ops = {}
             if not arms(start, e, then_ops, else_ops, dests) then return nil end
         end
+    elseif C[b] == 4 and C[b + 4] == 222 and C[b + 7] == C[pc + 2] and
+           C[b + 24] == 13 and C[b + 28] == 5 and
+           C[b + 29] == C[b + 1] and b + 32 == pc then
+        -- cc = acc + <table>.<field>(<loop var>): the fused field call
+        -- (222) pushes its result, a stack ADD folds it into acc. The
+        -- callee is resolved on entry and must be a plain host function.
+        cond = { native = { gidx = C[b + 5], fidx = C[b + 6], acc = C[b + 1] } }
     elseif C[b] == 4 and C[b + 4] == 184 and C[b + 6] == C[pc + 2] and
            C[b + 20] == 13 and C[b + 24] == 5 and C[b + 25] == C[b + 1] and
            b + 28 == pc then
@@ -6068,7 +6075,7 @@ function AL.chain_info(p, pc)
     return p.chain
 end
 
-function AL.chain_run(ci, S, base, r, varreg, idx, step, limit, budget, trace, pc)
+function AL.chain_run(ci, S, base, r, varreg, idx, step, limit, budget, trace, pc, e, K)
     local cond = ci.cond
     local function precheck(ops)
         for i = 1, #ops do
@@ -6105,6 +6112,48 @@ function AL.chain_run(ci, S, base, r, varreg, idx, step, limit, budget, trace, p
         S[varreg] = idx
         trace[1] = ci.body
         return false, ci.body, budget
+    end
+    if cond and cond.native then
+        local nc = cond.native
+        local g = e and e[K[nc.gidx]]
+        local f = g and g[K[nc.fidx]]
+        local acc = base + nc.acc
+        if type(f) ~= "function" or closure_info[f] or special_native[f] or
+           type(S[acc]) ~= "number" then
+            ci.dead = true
+            S[r] = idx
+            S[varreg] = idx
+            trace[1] = ci.body
+            return false, ci.body, budget
+        end
+        local j = idx
+        local last = idx - step
+        trace[1] = ci.body
+        while (step > 0 and j <= limit) or (step < 0 and j >= limit) do
+            S[r] = j
+            S[varreg] = j
+            local v = f(j)
+            if type(v) ~= "number" then
+                -- Another iteration's value is not a number: let the ordinary
+                -- body raise with the guest line. Nothing was written.
+                S[r] = j
+                S[varreg] = j
+                ci.dead = true
+                return false, ci.body, budget
+            end
+            S[acc] = S[acc] + v
+            last = j
+            j = j + step
+            if budget then
+                budget = budget - 3
+                if budget <= 0 then
+                    error("instruction limit exceeded", 0)
+                end
+            end
+        end
+        S[r] = last
+        S[varreg] = last
+        return true, pc + 4, budget
     end
     if cond and cond.call then
         local acc = base + cond.acc
@@ -7973,7 +8022,7 @@ run_closure = function(fn, trace, ...)
             if ci and not ci.dead then
                 local ok, npc, nb = AL.chain_run(ci, S, base, r,
                     base + C[pc + 2], idx, step, limit, instructionBudget,
-                    trace, pc)
+                    trace, pc, e, K)
                 instructionBudget = nb
                 AL.chain_hits = AL.chain_hits + 1
                 pc = npc
@@ -8137,7 +8186,7 @@ run_closure = function(fn, trace, ...)
             if ci and not ci.dead then
                 local ok, npc, nb = AL.chain_run(ci, S, base, r,
                     base + C[pc + 2], idx, step, limit, instructionBudget,
-                    trace, pc)
+                    trace, pc, e, K)
                 instructionBudget = nb
                 AL.chain_hits = AL.chain_hits + 1
                 pc = npc
@@ -8289,7 +8338,7 @@ run_closure = function(fn, trace, ...)
             if ci and not ci.dead then
                 local ok, npc, nb = AL.chain_run(ci, S, base, r,
                     base + C[pc + 2], idx, step, limit, instructionBudget,
-                    trace, pc)
+                    trace, pc, e, K)
                 instructionBudget = nb
                 AL.chain_hits = AL.chain_hits + 1
                 pc = npc
@@ -8425,7 +8474,7 @@ run_closure = function(fn, trace, ...)
             if ci and not ci.dead then
                 local ok, npc, nb = AL.chain_run(ci, S, base, r,
                     base + C[pc + 2], idx, step, limit, instructionBudget,
-                    trace, pc)
+                    trace, pc, e, K)
                 instructionBudget = nb
                 AL.chain_hits = AL.chain_hits + 1
                 pc = npc
