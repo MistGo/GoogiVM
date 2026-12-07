@@ -1935,6 +1935,7 @@ local FOP = {
     SETLIST_K = 136,
     SETLIST_ADD_RK = 137,
     NEWTABLE_FIELD_R = 138,
+    NEWTABLE_FIELDS2 = 131,
     NEWTABLE_FIELD_K = 139,
     NEWTABLE_SETINDEX_R = 140,
     NEWTABLE_LIST3_ADD_RK = 141,
@@ -9024,102 +9025,30 @@ run_closure = function(fn, trace, ...)
                                     error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
                                 end
                             else
-                                if op < 133 then
-                                    if op == 132 then
-        local r = base + C[pc + 1]
-        local f = S[r]
-        if f == ipairs_iter then
-            local handled = false
-            if S[r + 2] == 0 then
-                local nb, exitpc, enter_body = try_whole_loop(S, base, C, pc, r, 2,
-                    K, trace, instructionBudget, false)
-                if exitpc then
-                    instructionBudget = nb
-                    pc = exitpc
-                    handled = true
-                elseif enter_body then
-                    instructionBudget = nb
-                    pc = enter_body
-                    handled = true
-                end
-            end
-            if not handled then
-            local idx = S[r + 2] + 1
-            local val = S[r + 1][idx]
-            if val ~= nil then
-                S[r + 2] = idx
-                if C[pc + 2] == 0 then
-                    S[r + 3] = idx
-                    S[r + 4] = val
-                else
-                    S[r + 3] = C[pc + 36] == CELL and { v = idx } or idx
-                    S[r + 4] = C[pc + 28] == CELL and { v = val } or val
-                end
-                pc = pc + 56
-            else
-                pc = C[pc + 53]
-            end
-            end
-        elseif f == next then
-            local handled = false
-            if S[r + 2] == nil then
-                local nb, exitpc, enter_body = try_whole_loop(S, base, C, pc, r, 2,
-                    K, trace, instructionBudget, true)
-                if exitpc then
-                    instructionBudget = nb
-                    pc = exitpc
-                    handled = true
-                elseif enter_body then
-                    instructionBudget = nb
-                    pc = enter_body
-                    handled = true
-                end
-            end
-            if not handled then
-            local k, val = next(S[r + 1], S[r + 2])
-            if k ~= nil then
-                S[r + 2] = k
-                if C[pc + 2] == 0 then
-                    S[r + 3] = k
-                    S[r + 4] = val
-                else
-                    S[r + 3] = C[pc + 36] == CELL and { v = k } or k
-                    S[r + 4] = C[pc + 28] == CELL and { v = val } or val
-                end
-                pc = pc + 56
-            else
-                pc = C[pc + 53]
-            end
-            end
-        elseif not closure_info[f] and f ~= getfenv and f ~= setfenv then
-            local k, val = f(S[r + 1], S[r + 2])
-            if k ~= nil then
-                S[r + 2] = k
-                if C[pc + 2] == 0 then
-                    S[r + 3] = k
-                    S[r + 4] = val
-                else
-                    S[r + 3] = C[pc + 36] == CELL and { v = k } or k
-                    S[r + 4] = C[pc + 28] == CELL and { v = val } or val
-                end
-                pc = pc + 56
-            else
-                pc = C[pc + 53]
-            end
+                                if op < 134 then
+                                    if op < 131 then
+                                        if op == 128 then
+        -- `t[i] = t[i] <op> a * u[i]`: the target staging, both indexed
+        -- reads, the coefficient, the arithmetic and the store in one
+        -- dispatch. The original layout is fixed by the emitting pass.
+        local t = S[base + C[pc + 1]]
+        local k = S[base + C[pc + 2]]
+        local u = S[base + C[pc + 33]]
+        local x = t[k]
+        local d = C[pc + 29]
+        local cop = C[pc + 28]
+        local a
+        if cop == 1 then a = K[d]
+        elseif cop == 9 then a = U[d + 4].v
+        else a = S[base + d] end
+        local y = u[k]
+        if C[pc + 48] == 13 then
+            t[k] = x + a * y
         else
-            top = top + 1
-            S[top] = f
-            pc = pc + 4
+            t[k] = x - a * y
         end
-                                    elseif op == 130 then
-        local t = {
-            [K[C[pc + 4]]] = S[base + C[pc + 2]],
-            [K[C[pc + 5]]] = S[base + C[pc + 3]],
-        }
-        top = top + 1
-        S[top] = t
-        pc = pc + 28
-                                    elseif op == 129 then
+        pc = pc + 56
+                                        elseif op == 129 then
         -- `f(...)`: pass the caller's vararg table straight to a guest
         -- callee. The original VARARG/CALLD stay in place as a fallback.
         local kind = C[pc + 1]
@@ -9282,35 +9211,104 @@ run_closure = function(fn, trace, ...)
             S[base + mreg] = top
             pc = pc + 8
         end
-                                    elseif op == 128 then
-        -- `t[i] = t[i] <op> a * u[i]`: the target staging, both indexed
-        -- reads, the coefficient, the arithmetic and the store in one
-        -- dispatch. The original layout is fixed by the emitting pass.
-        local t = S[base + C[pc + 1]]
-        local k = S[base + C[pc + 2]]
-        local u = S[base + C[pc + 33]]
-        local x = t[k]
-        local d = C[pc + 29]
-        local cop = C[pc + 28]
-        local a
-        if cop == 1 then a = K[d]
-        elseif cop == 9 then a = U[d + 4].v
-        else a = S[base + d] end
-        local y = u[k]
-        if C[pc + 48] == 13 then
-            t[k] = x + a * y
-        else
-            t[k] = x - a * y
-        end
-        pc = pc + 56
+                                        elseif op == 130 then
+        local t = {
+            [K[C[pc + 4]]] = S[base + C[pc + 2]],
+            [K[C[pc + 5]]] = S[base + C[pc + 3]],
+        }
+        top = top + 1
+        S[top] = t
+        pc = pc + 28
+                                        else
+                                            error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                        end
                                     else
-                                        error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
-                                    end
-                                else
-                                    if op < 137 then
-                                        if op == 134 then
-        S[base + C[pc + 1]] = {}
-        pc = pc + 8
+                                        if op == 132 then
+        local r = base + C[pc + 1]
+        local f = S[r]
+        if f == ipairs_iter then
+            local handled = false
+            if S[r + 2] == 0 then
+                local nb, exitpc, enter_body = try_whole_loop(S, base, C, pc, r, 2,
+                    K, trace, instructionBudget, false)
+                if exitpc then
+                    instructionBudget = nb
+                    pc = exitpc
+                    handled = true
+                elseif enter_body then
+                    instructionBudget = nb
+                    pc = enter_body
+                    handled = true
+                end
+            end
+            if not handled then
+            local idx = S[r + 2] + 1
+            local val = S[r + 1][idx]
+            if val ~= nil then
+                S[r + 2] = idx
+                if C[pc + 2] == 0 then
+                    S[r + 3] = idx
+                    S[r + 4] = val
+                else
+                    S[r + 3] = C[pc + 36] == CELL and { v = idx } or idx
+                    S[r + 4] = C[pc + 28] == CELL and { v = val } or val
+                end
+                pc = pc + 56
+            else
+                pc = C[pc + 53]
+            end
+            end
+        elseif f == next then
+            local handled = false
+            if S[r + 2] == nil then
+                local nb, exitpc, enter_body = try_whole_loop(S, base, C, pc, r, 2,
+                    K, trace, instructionBudget, true)
+                if exitpc then
+                    instructionBudget = nb
+                    pc = exitpc
+                    handled = true
+                elseif enter_body then
+                    instructionBudget = nb
+                    pc = enter_body
+                    handled = true
+                end
+            end
+            if not handled then
+            local k, val = next(S[r + 1], S[r + 2])
+            if k ~= nil then
+                S[r + 2] = k
+                if C[pc + 2] == 0 then
+                    S[r + 3] = k
+                    S[r + 4] = val
+                else
+                    S[r + 3] = C[pc + 36] == CELL and { v = k } or k
+                    S[r + 4] = C[pc + 28] == CELL and { v = val } or val
+                end
+                pc = pc + 56
+            else
+                pc = C[pc + 53]
+            end
+            end
+        elseif not closure_info[f] and f ~= getfenv and f ~= setfenv then
+            local k, val = f(S[r + 1], S[r + 2])
+            if k ~= nil then
+                S[r + 2] = k
+                if C[pc + 2] == 0 then
+                    S[r + 3] = k
+                    S[r + 4] = val
+                else
+                    S[r + 3] = C[pc + 36] == CELL and { v = k } or k
+                    S[r + 4] = C[pc + 28] == CELL and { v = val } or val
+                end
+                pc = pc + 56
+            else
+                pc = C[pc + 53]
+            end
+        else
+            top = top + 1
+            S[top] = f
+            pc = pc + 4
+        end
                                         elseif op == 133 then
         local r = base + C[pc + 1]
         local f = S[r]
@@ -9391,6 +9389,24 @@ run_closure = function(fn, trace, ...)
             S[top] = f
             pc = pc + 4
         end
+                                        elseif op == 131 then
+        local tt = {
+            [K[C[pc + 4]]] = S[base + C[pc + 2]],
+            [K[C[pc + 5]]] = S[base + C[pc + 3]],
+        }
+        S[base + C[pc + 1]] = tt
+        top = top + 1
+        S[top] = tt
+        pc = pc + 28
+                                        else
+                                            error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
+                                        end
+                                    end
+                                else
+                                    if op < 138 then
+                                        if op == 134 then
+        S[base + C[pc + 1]] = {}
+        pc = pc + 8
                                         elseif op == 135 then
         local t = S[base + C[pc + 1]]
         t[C[pc + 2]] = S[base + C[pc + 3]]
@@ -9399,27 +9415,17 @@ run_closure = function(fn, trace, ...)
         local t = S[base + C[pc + 1]]
         t[C[pc + 2]] = K[C[pc + 3]]
         pc = pc + 12
+                                        elseif op == 137 then
+        local t = S[base + C[pc + 1]]
+        t[C[pc + 2]] = S[base + C[pc + 3]] + K[C[pc + 9]]
+        pc = pc + 20
                                         else
                                             error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
                                         end
                                     else
-                                        if op < 141 then
+                                        if op < 142 then
                                             if op == 139 then
         local t = { [K[C[pc + 1]]] = K[C[pc + 2]] }
-        if C[pc + 3] > 0 then
-            S[base + C[pc + 3]] = t
-            pc = pc + 24
-        else
-            top = top + 1
-            S[top] = t
-            pc = pc + 20
-        end
-                                            elseif op == 137 then
-        local t = S[base + C[pc + 1]]
-        t[C[pc + 2]] = S[base + C[pc + 3]] + K[C[pc + 9]]
-        pc = pc + 20
-                                            elseif op == 138 then
-        local t = { [K[C[pc + 1]]] = S[base + C[pc + 2]] }
         if C[pc + 3] > 0 then
             S[base + C[pc + 3]] = t
             pc = pc + 24
@@ -9440,6 +9446,32 @@ run_closure = function(fn, trace, ...)
             end
         end
         pc = pc + adv
+                                            elseif op == 138 then
+        local t = { [K[C[pc + 1]]] = S[base + C[pc + 2]] }
+        if C[pc + 3] > 0 then
+            S[base + C[pc + 3]] = t
+            pc = pc + 24
+        else
+            top = top + 1
+            S[top] = t
+            pc = pc + 20
+        end
+                                            elseif op == 141 then
+        local v = S[base + C[pc + 2]]
+        local t = {
+            v,
+            v + K[C[pc + 29]],
+            v + K[C[pc + 49]],
+        }
+        local c = C[pc + 3]
+        if c > 0 then
+            local sreg = base + c
+            S[sreg] = S[sreg] + t[K[C[pc + 77]]]
+            pc = pc + 96
+        else
+            S[base + C[pc + 1]] = t
+            pc = pc + 72
+        end
                                             else
                                                 error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
                                             end
@@ -9534,22 +9566,6 @@ run_closure = function(fn, trace, ...)
             pc = pc + 24
         else
             pc = C[pc + 14]
-        end
-                                                elseif op == 141 then
-        local v = S[base + C[pc + 2]]
-        local t = {
-            v,
-            v + K[C[pc + 29]],
-            v + K[C[pc + 49]],
-        }
-        local c = C[pc + 3]
-        if c > 0 then
-            local sreg = base + c
-            S[sreg] = S[sreg] + t[K[C[pc + 77]]]
-            pc = pc + 96
-        else
-            S[base + C[pc + 1]] = t
-            pc = pc + 72
         end
                                                 else
                                                     error(op >= 52 and "bad fused bytecode" or "bad bytecode", 0)
@@ -16122,6 +16138,40 @@ local function custom_loadstring(source, env, opts)
                             return pos + 28
                         end
                     end
+            end
+
+            -- Two-field constructor used as a value:
+            --   NEWTABLE/SETLOCAL t; GETLOCAL v1; SETFIELD t.k1;
+            --   GETLOCAL v2; SETFIELD t.k2; GETLOCAL t
+            -- The index-store pipeline has already consumed its constructors,
+            -- so what is left here is the value form.
+            for pos = 1, n, 4 do
+                if not dead[pos] and
+                   (co[pos] == NEWTABLE or co[pos] == FOP.NEWTABLE_LOCAL) and
+                   pos + 28 <= n and
+                   co[pos + 4] == SETLOCAL and
+                   co[pos + 8] == GETLOCAL and
+                   co[pos + 12] == SETFIELD and
+                   co[pos + 16] == GETLOCAL and
+                   co[pos + 20] == SETFIELD and
+                   co[pos + 24] == GETLOCAL and
+                   co[pos + 28] ~= SETINDEX and co[pos + 28] ~= SETLOCAL then
+                    local tb = co[pos + 5]
+                    local v1 = co[pos + 9]
+                    local k1 = co[pos + 14]
+                    local v2 = co[pos + 17]
+                    local k2 = co[pos + 22]
+                    if co[pos + 13] == tb and co[pos + 21] == tb and
+                       co[pos + 25] == tb and v1 ~= tb and v2 ~= tb and
+                       k1 ~= k2 and
+                       not targets[pos + 4] and not targets[pos + 8] and
+                       not targets[pos + 12] and not targets[pos + 16] and
+                       not targets[pos + 20] and not targets[pos + 24] then
+                        put(pos, FOP.NEWTABLE_FIELDS2, tb, v1, v2, 7)
+                        co[pos + 4] = k1
+                        co[pos + 5] = k2
+                    end
+                end
             end
 
             -- `t[k] <cmp> r` immediately followed by JMPF: the field-vs-value

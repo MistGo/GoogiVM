@@ -2528,6 +2528,25 @@ return s]])
         end
     end
 
+    -- Two-field constructors used as values take one dispatch (op 131).
+    do
+        t:compare([[local function f(x, y) return { x = x, y = y } end
+local t = f(3, 4)
+return t.x, t.y, t.x + t.y]])
+        t:compare([[local x, y = 1, 2
+local t = { x = x, y = y }
+return t.x, t.y]])
+        t:compare([[local t = {}
+for i = 1, 5 do t[i] = { x = i, y = i * 2 } end
+return t[5].x, t[3].y]])
+        -- Duplicate field names are rejected by the fusion and stay ordered.
+        t:compare([[local t = { x = 1, x = 2 }
+return t.x]])
+        -- The constructor as a call argument keeps its value and order.
+        t:compare([[local function sum(t) return t.x + t.y end
+return sum({ x = 5, y = 6 }) + sum({ x = 7, y = 8 }) ]])
+    end
+
     -- Pure expression callees run as one host expression, with no frame.
     do
         -- Multi-operator bodies take the expression tree (`x 2 * 1 +`).
