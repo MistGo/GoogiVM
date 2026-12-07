@@ -2529,6 +2529,28 @@ local function try_whole_loop(S, base, C, pc, r, nvar, K, trace, budget,
         S[r + 2] = i
         return budget, exit_pc
     end
+    -- Tight path for `out[i] = <constant>` over an array-like target: one
+    -- store per element, ending where the array does (this is the generic-for
+    -- runner, so there is no step/limit).
+    if shape == "store" and has_const and not is_next and not key_is_value then
+        local out2 = out
+        local v = kval
+        local i = 0
+        local x = t[1]
+        while x ~= nil do
+            i = i + 1
+            out2[i] = v
+            if budget then
+                budget = budget - 1
+                if budget <= 0 then
+                    error("instruction limit exceeded", 0)
+                end
+            end
+            x = t[i + 1]
+        end
+        S[r + 2] = i
+        return budget, exit_pc
+    end
     while true do
         if budget then
             budget = budget - 1
@@ -2806,15 +2828,16 @@ local function try_numeric_fast(S, base, C, pc, r, b, trace, budget, U, K, e, va
             end
             local v = tb[j]
             if type(v) ~= "number" then
+                S[accreg] = acc
                 return "body", j, budget
             end
             acc = acc + v
-            S[accreg] = acc
-            S[r] = j
-            S[dest] = j
             last = j
             j = j + step
         end
+        S[accreg] = acc
+        S[r] = last
+        S[dest] = last
     elseif shape == 2 then
         local cell = U[C[b + 1] + 4]
         local tb = cell and cell.v
@@ -2831,11 +2854,11 @@ local function try_numeric_fast(S, base, C, pc, r, b, trace, budget, U, K, e, va
                 end
             end
             tb[j] = j
-            S[r] = j
-            S[dest] = j
             last = j
             j = j + step
         end
+        S[r] = last
+        S[dest] = last
     elseif shape == 3 then
         local tb = S[base + C[b + 2]]
         if type(tb) ~= "table" or getmetatable(tb) ~= nil then
@@ -2898,12 +2921,12 @@ local function try_numeric_fast(S, base, C, pc, r, b, trace, budget, U, K, e, va
             end
             c = c + kv
             tb[c] = j
-            S[creg] = c
-            S[r] = j
-            S[dest] = j
             last = j
             j = j + step
         end
+        S[creg] = c
+        S[r] = last
+        S[dest] = last
     elseif shape == 9 then
         -- `out[#out+1] = k0 .. i .. k1 .. i .. k2`: build record lines in a
         -- host loop. The target must be an empty plain table so `#out` can be
@@ -2938,11 +2961,11 @@ local function try_numeric_fast(S, base, C, pc, r, b, trace, budget, U, K, e, va
             end
             n = n + 1
             out[n] = k0 .. j .. k1 .. j .. k2
-            S[r] = j
-            S[dest] = j
             last = j
             j = j + step
         end
+        S[r] = last
+        S[dest] = last
     elseif shape == 8 then
         -- `x = i/n; y = x*x + k1; acc = acc + y/(k2 + x)`: the float
         -- accumulation chain runs in host locals. All four values must be
@@ -2962,6 +2985,7 @@ local function try_numeric_fast(S, base, C, pc, r, b, trace, budget, U, K, e, va
         end
         numeric_fast_hits = numeric_fast_hits + 1
         trace[1] = b
+        local x, y
         while (step > 0 and j <= limit) or (step < 0 and j >= limit) do
             if budget then
                 budget = budget - 1
@@ -2969,17 +2993,20 @@ local function try_numeric_fast(S, base, C, pc, r, b, trace, budget, U, K, e, va
                     error("instruction limit exceeded", 0)
                 end
             end
-            local x = j / den
-            local y = x * x + k1
+            x = j / den
+            y = x * x + k1
             sum = sum + y / (k2 + x)
-            S[xr] = x
-            S[yr] = y
-            S[sumr] = sum
-            S[r] = j
-            S[dest] = j
             last = j
             j = j + step
         end
+        -- The body locals and the loop registers are only read again by the
+        -- ordinary body after a bail (the caller restores the loop registers
+        -- there), so they are written once, outside the loop.
+        S[xr] = x
+        S[yr] = y
+        S[sumr] = sum
+        S[r] = last
+        S[dest] = last
     elseif shape == 7 then
         -- `s = s + select(i, ...)`: sum the vararg table directly. Every
         -- element must be a number and the loop must step by one; a nil
@@ -3004,15 +3031,16 @@ local function try_numeric_fast(S, base, C, pc, r, b, trace, budget, U, K, e, va
             end
             local v = va[j]
             if type(v) ~= "number" then
+                S[accreg] = acc
                 return "body", j, budget
             end
             acc = acc + v
-            S[accreg] = acc
-            S[r] = j
-            S[dest] = j
             last = j
             j = j + step
         end
+        S[accreg] = acc
+        S[r] = last
+        S[dest] = last
     else
         -- `table.insert(out, i)` with the host function and plain tables is
         -- the same as an append; anything observable falls back to the call.
