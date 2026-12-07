@@ -12273,6 +12273,7 @@ run_closure = function(fn, trace, ...)
                type(S[bt]) == "table" then
                 trace[1] = body
                 local val = C[body + 17] == 1
+                local tb = S[bt]
                 local j = idx
                 local last = idx - step
                 if step > 0 then
@@ -12283,8 +12284,7 @@ run_closure = function(fn, trace, ...)
                                 error("instruction limit exceeded", 0)
                             end
                         end
-                        S[var] = j
-                        S[bt][j] = val
+                        tb[j] = val
                         last = j
                         j = j + step
                     end
@@ -12296,12 +12296,12 @@ run_closure = function(fn, trace, ...)
                                 error("instruction limit exceeded", 0)
                             end
                         end
-                        S[var] = j
-                        S[bt][j] = val
+                        tb[j] = val
                         last = j
                         j = j + step
                     end
                 end
+                S[var] = last
                 S[r] = last
                 pc = pc + 4
             else
